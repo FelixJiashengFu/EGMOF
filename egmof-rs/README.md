@@ -37,6 +37,8 @@ This generates `egmof-rs/models/`:
 
 ## 2. Build & Run
 
+CI ([`.github/workflows/egmof-rs.yml`](../.github/workflows/egmof-rs.yml)) runs `cargo build --release --locked`, `cargo test --release --locked` and a CLI smoke test on Windows (DirectML enabled), macOS and Linux (CPU only) whenever `egmof-rs/` changes.
+
 ```bash
 cd egmof-rs
 cargo test --release

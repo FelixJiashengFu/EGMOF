@@ -99,6 +99,7 @@ fn build_session(env: &Environment, path: &PathBuf, device: DeviceArg) -> Result
             .map_err(|e| anyhow::anyhow!("{e}"))?
             .commit_from_file(path)
             .map_err(|e| anyhow::anyhow!("{e}"))?,
+        #[cfg(target_os = "windows")]
         DeviceArg::Auto | DeviceArg::Dml => builder
             .with_execution_providers([
                 ep::DirectML::default().build(),
@@ -107,6 +108,24 @@ fn build_session(env: &Environment, path: &PathBuf, device: DeviceArg) -> Result
             .map_err(|e| anyhow::anyhow!("{e}"))?
             .commit_from_file(path)
             .map_err(|e| anyhow::anyhow!("{e}"))?,
+        #[cfg(not(target_os = "windows"))]
+        DeviceArg::Auto => builder
+            .with_execution_providers([ep::CPU::default().build()])
+            .map_err(|e| anyhow::anyhow!("{e}"))?
+            .commit_from_file(path)
+            .map_err(|e| anyhow::anyhow!("{e}"))?,
+        #[cfg(not(target_os = "windows"))]
+        DeviceArg::Dml => {
+            static DML_WARN_ONCE: std::sync::Once = std::sync::Once::new();
+            DML_WARN_ONCE.call_once(|| {
+                eprintln!("[WARN] DirectML is Windows-only; falling back to CPU");
+            });
+            builder
+                .with_execution_providers([ep::CPU::default().build()])
+                .map_err(|e| anyhow::anyhow!("{e}"))?
+                .commit_from_file(path)
+                .map_err(|e| anyhow::anyhow!("{e}"))?
+        }
     };
     Ok(session)
 }

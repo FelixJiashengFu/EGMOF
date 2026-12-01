@@ -8,7 +8,8 @@
 - **DDPM & Fast DDIM Samplers**: Supports exact 1,000-step DDPM sampling as well as fast 50-step DDIM sub-sampled denoising (`--sampler ddim --steps 50`).
 - **Native Rust Beam Search**: Runs `desc2mof_encoder.onnx` once per batch and iterates `desc2mof_decoder.onnx` with EOS locking and GNMT length penalty (`alpha=0.6`).
 - **Parallel Structural Validation**: `rayon`-accelerated `is_valid` checks against `topo_cn_dict`, `bb_cn_dict`, and `[Lr]` SELFIES stoichiometry.
-- **Hardware Acceleration**: Supports Windows **DirectML GPU** (`--device dml` / `--device auto`) with automatic CPU fallback (`--device cpu`).
+- **Hardware Acceleration**: Supports Windows **DirectML GPU** (`--device dml` / `--device auto`) with automatic CPU fallback (`--device cpu`). On macOS and Linux, DirectML is disabled at compile time and `--device auto` uses CPU (`--device dml` warns once and falls back to CPU).
+- **Workbench Integration**: Can be invoked as a standalone subprocess backend from `zao-workbench` (no Python runtime conflict, plus automated `[Lr]` linker extraction for ZAO 4D analysis).
 
 ---
 

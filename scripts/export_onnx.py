@@ -305,6 +305,8 @@ def main() -> None:
         topo_cn_raw = pickle.load(f)
     with open(data_dir / "bb_cn_dict.pkl", "rb") as f:
         bb_cn_raw = pickle.load(f)
+    with open(data_dir / "bb2selfies.pkl", "rb") as f:
+        bb2selfies_raw = pickle.load(f)
 
     vocab_size = max(MOF_ENCODE_DICT.values()) + 1
     vocab_decode = [MOF_DECODE_DICT.get(i, "") for i in range(vocab_size)]
@@ -364,6 +366,7 @@ def main() -> None:
             "beta_start": 0.0001,
             "beta_end": 0.02,
         },
+        "bb2selfies": {str(k): str(v) for k, v in bb2selfies_raw.items()},
     }
     meta_path = out_dir / "metadata.json"
     meta_path.write_text(json.dumps(meta), encoding="utf-8")

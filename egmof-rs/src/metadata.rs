@@ -105,6 +105,9 @@ pub struct Metadata {
     pub sk_scaler: ScalerConfig,
     pub feature_importances: Vec<f32>,
     pub diffusion: DiffusionConfig,
+    #[allow(dead_code)]
+    #[serde(default)]
+    pub bb2selfies: HashMap<String, String>,
 }
 
 impl Metadata {

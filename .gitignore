@@ -223,3 +223,12 @@ zeopp
 
 AGENTS.md
 CLAUDE.md
+
+# Local checkpoints, exported ONNX models, and generated outputs
+checkpoints/
+*.pickle
+*.pkl
+*.onnx
+*.onnx.data
+egmof-rs/models/
+output/

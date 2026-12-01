@@ -11,125 +11,206 @@ EGMOF is a PyTorch Lightning-based generative model for Metal-Organic Frameworks
 
 ### 📑 目录 / Table of Contents
 - [📖 项目全景深度解读 (Chinese Walkthrough)](#-项目全景深度解读-chinese-walkthrough)
-  - [1. 研究背景与核心亮点](#1-研究背景与核心亮点)
-  - [2. 核心思想与端到端流程](#2-核心思想与端到端流程)
+  - [1. 论文信息、研究背景与核心亮点](#1-论文信息研究背景与核心亮点)
+  - [2. 核心思想与端到端张量流水线](#2-核心思想与端到端张量流水线)
   - [3. 183 维描述符体系 (`src/egmof/descriptors/`)](#3-183-维描述符体系-srcegmofdescriptors)
-  - [4. 三大核心模型架构详解](#4-三大核心模型架构详解)
+  - [4. 三大核心模型架构与数学原理详解](#4-三大核心模型架构与数学原理详解)
   - [5. 3D 晶体结构组装与新配体构建 (`src/egmof/builder/`)](#5-3d-晶体结构组装与新配体构建-srcegmofbuilder)
-  - [6. 预置配置与性质任务矩阵 (`config/`)](#6-预置配置与性质任务矩阵-config)
-  - [7. 代码模块职责总览](#7-代码模块职责总览)
+  - [6. 数据集、基准测试结果与局限性分析](#6-数据集基准测试结果与局限性分析)
+  - [7. 预置配置与代码模块职责总览](#7-预置配置与代码模块职责总览)
 - [📘 English Documentation & Quick Start](#-english-documentation--quick-start)
 
 ---
 
 ## 📖 项目全景深度解读 (Chinese Walkthrough)
 
-### 1. 研究背景与核心亮点
+### 1. 论文信息、研究背景与核心亮点
+
+- **论文题目**：*EGMOF: Efficient Generation of Metal-Organic Frameworks Using a Hybrid Diffusion-Transformer Architecture*
+- **作者团队**：Seunghee Han, Yeonghun Kang, Taeun Bae, Junho Kim, Younghun Kim, Varinia Bernales, Alán Aspuru-Guzik, Jihan Kim（KAIST、多伦多大学、Vector Institute、成均馆大学等）
+- **发表信息**：*Nature Communications* (2026), DOI: `10.1038/s41467-026-79640-0` · 预印本：[arXiv:2511.03122](https://arxiv.org/abs/2511.03122) · 权重仓库：[Zenodo 19362907](https://zenodo.org/records/19362907)
 
 金属有机框架（MOFs）由金属节点（Metal Nodes）、金属边（Metal Edges）与有机连接体（Organic Linkers）按特定拓扑网络（Topology）组装而成，化学与结构空间极其庞大。传统 MOF 逆向设计面临三大瓶颈：
-1. **化学空间巨大**：直接在 3D 原子坐标或全图空间生成合法且可合成的 MOF 晶体极其困难；
-2. **性质标注数据稀缺**：许多实验测得或高精度计算得到的性质（如特定气体吸附、带隙、热稳定性等）往往只有数千甚至上千条样本；
-3. **迁移成本高**：每换一个目标性质，往往需要从头重新训练整套生成模型。
+1. **化学与结构空间巨大**：直接在 3D 原子坐标或全图空间生成合法且可合成的 MOF 晶体极其困难；
+2. **性质标注数据稀缺**：许多实验测得或高精度计算得到的性质（如特定气体吸附、带隙、热稳定性等）往往只有数千甚至上千条样本，难以支撑从头训练大型生成模型（如 MOFDiff/MOFFUSION 通常需要 250k–290k 数据）；
+3. **跨任务迁移成本高**：每换一个目标性质，往往需要重新训练整套结构生成模型，算力与时间开销极大。
 
-**EGMOF 的核心突破：**
-- **描述符解耦范式**：将「性质 → MOF 结构」拆解为「性质 → 183 维物理化学/几何描述符（`Prop2Desc`）」与「183 维描述符 → MOF 构筑序列（`Desc2MOF`）」两个阶段，并引入反向验证器（`MOF2Desc`）。
-- **一次预训练，跨任务复用**：`Desc2MOF` 与 `MOF2Desc` 仅依赖通用的「结构 ↔ 描述符」映射，预训练一次即可在任意新性质上直接复用；切换新任务时**只需训练轻量的 1D 条件扩散模型 `Prop2Desc`**。
-- **小数据高效与高结构合法性**：在最低仅 **1,000 条样本** 的条件下依然能保持优异生成质量；在 H₂ 吸附基准任务中实现 **94–95%+ 的结构有效率**与高命中率，并在涵盖 CoREMOF、QMOF 及文本挖掘实验数据的 **29 类性质数据集**上验证了通用性。
+**EGMOF 的模块化描述符解耦范式（Modular Descriptor-Mediated Paradigm）：**
+- **两阶段解耦 + 反向验证**：将「性质 → MOF 结构」拆解为「目标性质 → 183 维物理化学/几何描述符（`Prop2Desc`）」与「183 维描述符 → MOF 构筑序列（`Desc2MOF`）」，并引入反向验证器（`MOF2Desc`）构成闭环排序；
+- **一次预训练，跨任务复用**：`Desc2MOF` 与 `MOF2Desc` 仅学习通用的「结构 ↔ 183 维描述符」映射，在 ~500k 理论 MOF 上预训练一次即可跨任务复用；切换新性质时**仅需重新训练轻量的 1D 条件扩散模型 `Prop2Desc`**，单 epoch 训练时间减少 **53%**，显存占用减少 **82%**；
+- **小数据高效与化学新颖性**：在低至 **1,000 条样本**的消融条件下依然表现优异；通过引入含 `[Lr]` 连接位点标记的 SELFIES 子词词表，可组合生成未见过的全新有机节点与连接体，并在 29 类多样化性质数据集上展现出极强的泛化能力。
 
 ---
 
-### 2. 核心思想与端到端流程
+### 2. 核心思想与端到端张量流水线
 
-EGMOF 采用 **Hybrid Diffusion–Transformer（混合扩散–Transformer）** 架构，端到端推理与验证流程如下：
+EGMOF 采用 **Hybrid Diffusion–Transformer（混合扩散–Transformer）** 架构，端到端推理与校验流程（见 [`src/egmof/egmof.py`](src/egmof/egmof.py) 与 [`src/egmof/generate.py`](src/egmof/generate.py)）如下：
 
 ```mermaid
 flowchart LR
-    P["目标性质 Target Property<br/>(numeric / binary / class)"] --> P2D["Prop2Desc<br/>1D 条件扩散模型 (UNet1D)"]
-    P2D -->|"采样生成 183 维目标描述符"| D2M["Desc2MOF<br/>Transformer Encoder-Decoder<br/>(Beam Search top-k)"]
-    D2M -->|"生成候选 MOF Token 序列<br/>topology + N1 + N2 + E1 + E2 / SELFIES"| M2D["MOF2Desc<br/>Transformer Encoder 反向验证器"]
-    M2D -->|"预测 183 维描述符并计算 WMSE"| FILT{"有效性校验 &<br/>WMSE < threshold?"}
-    FILT -->|"是 (筛选最优候选)"| OUT["输出 DataFrame<br/>(filename, wmse, pred_value)"]
-    OUT -->|"build_cif=True"| BB["make_bbs / xTB 优化<br/>(若含 [Lr] 新型 SELFIES 配体)"]
+    P["目标性质 Target Property<br/>(numeric / binary / class / null)"] --> P2D["Prop2Desc (Unet1D)<br/>1D 条件扩散采样"]
+    P2D -->|"生成并反归一化<br/>[B, 183] 目标描述符"| D2M["Desc2MOF (Seq2Seq Transformer)<br/>Beam Search (beam_width=topk)"]
+    D2M -->|"输出候选 Token 序列<br/>[B, topk, 512]"| VAL{"is_valid 四步校验<br/>拓扑/配位数/SELFIES"}
+    VAL -->|"有效序列"| M2D["MOF2Desc (MOFEncoder)<br/>反向预测 [B_valid, 183] 描述符"]
+    M2D -->|"计算加权均方误差 WMSE<br/>过滤 wmse < 0.5"| SEL["筛选最低 WMSE 最优候选<br/>+ 可选 RF 预测 pred_value"]
+    SEL -->|"build_cif=True"| BB["selfies2bb / make_bbs<br/>RDKit + xTB 优化生成 .xyz"]
     BB --> CIF["PORMAKE 3D 晶体组装<br/>(build_MOFs.py → .cif)"]
-    FILT -->|"否"| DROP["过滤丢弃"]
+    VAL -->|"无效序列"| DROP["过滤丢弃"]
 ```
 
-**为什么引入“双向闭环”（`Desc2MOF` + `MOF2Desc`）？**
-- `Desc2MOF` 通过 Beam Search（默认 `topk=5`）为同一组目标描述符生成多个候选 MOF 序列；
-- `MOF2Desc` 将这些候选序列反向映射回 183 维描述符空间，结合任务配置中的特征重要性权重 `feature_importances` 计算 **加权均方误差（WMSE）**；
-- 最终自动过滤语法/结构无效序列，并在有效候选中挑选 **WMSE 最小且低于 `wmse_target`** 的最优 MOF；若同时加载了可选的 `sklearn` 代理模型（如随机森林 `rf_ckpt`），还会直接给出预测性质值 `pred_value`。
+**核心推理编排逻辑：**
+1. `prop2desc.sample(num_samples, target)` 生成形状为 `[B, 183]` 的目标物理化学描述符；
+2. `run_desc2mof` 调用 `Desc2MOF.model.generate_beam(..., beam_width=topk, temperature=temperature)`，为每个样本生成 `topk`（默认 `5`）条最长 `512` 的离散 Token 序列 `[B, topk, 512]`；
+3. `run_mof2desc_and_select` 对候选序列执行 `is_valid` 语法与配位校验，再由 `MOF2Desc` 反向预测 183 维描述符，结合任务配置中的随机森林特征重要性权重 `_sk_feature_importances` 计算 **WMSE**，保留每个样本中有效且 `wmse < wmse_target`（默认 `0.5`）的最优候选；若加载了 `sk_model`（`.pkl`），则同步调用 `sk_predict` 输出 `pred_value`；
+4. 若开启 `build_cif=True`，则调用 `make_bb` 与 `name_to_mof` 完成 3D 晶体组装与几何合理性过滤。
 
 ---
 
 ### 3. 183 维描述符体系 (`src/egmof/descriptors/`)
 
-EGMOF 选用 **183 维固定顺序特征** 作为“性质空间”与“MOF 结构空间”之间的通用语义桥梁（完整特征名见 [`src/egmof/data/descriptor_name.json`](src/egmof/data/descriptor_name.json)）：
+EGMOF 选用 **183 维固定顺序特征** 作为性质空间与晶体结构空间之间的通用语义桥梁（完整特征名见 [`src/egmof/data/descriptor_name.json`](src/egmof/data/descriptor_name.json) 与 [`src/egmof/desc2mof/data/feature_name.txt`](src/egmof/desc2mof/data/feature_name.txt)）：
 
-| 类别 | 维度 | 工具来源 | 具体特征构成 |
+| 类别 | 维度 | 工具来源 | 具体特征与计算细节 |
 | :--- | :---: | :--- | :--- |
-| **RAC 化学描述符** | **176** | `molSimplify` | 修正自相关函数（Revised Autocorrelations，深度 $d=0\text{–}3$），覆盖五类化学局部环境：<br>• 全晶胞 `f-*`（20 维：`chi, Z, I, T, S`）<br>• 金属中心 `mc-*` 与差分 `D_mc-*`（40 维）<br>• 完整配体 `f-lig-*`（20 维）<br>• 配体连接区 `lc-*` 与差分 `D_lc-*`（48 维，含极化率 `alpha`）<br>• 官能团 `func-*` 与差分 `D_func-*`（48 维，含 `alpha`） |
-| **孔隙与几何描述符** | **7** | `Zeo++` (`network`) | `sa`（比表面积）、`cv`（晶胞体积）、`density`（晶体密度）、`vf`（孔隙体积分数）、`di`（最大包含球径）、`df`（最大自由球径）、`dif`（孔道可达性） |
+| **RAC 化学描述符** | **176** | `molSimplify` | 修正自相关函数（Revised Autocorrelations，深度 $d=0\text{–}3$），基于原子属性（电负性 $\chi$、核电荷数 $Z$、拓扑度 $T$、恒等 $I$、共价半径 $S$ 及极化率 $\alpha$）的乘积与差分，覆盖五类局部化学环境：<br>• 全晶胞 `f-*`（20 维）<br>• 金属中心 `mc-*` 与差分 `D_mc-*`（40 维）<br>• 完整配体 `f-lig-*`（20 维）<br>• 配体连接区 `lc-*` 与差分 `D_lc-*`（48 维，含 `alpha`）<br>• 官能团 `func-*` 与差分 `D_func-*`（48 维，含 `alpha`） |
+| **孔隙与几何描述符** | **7** | `Zeo++` (`network`) | 探测半径 $1.2\text{ Å}$ 下提取：`sa`（`ASA_A^2`，比表面积）、`cv`（`Unitcell_volume`，晶胞体积）、`density`（`Density`，晶体密度）、`vf`（`AV_Volume_fraction`，孔隙体积分数）、`di`（最大包含球径）、`df`（最大自由球径）、`dif`（孔道可达球径） |
 
-**`get_all_descriptors.py` 四步计算流水线：**
-1. **原胞标准化**：使用 `pymatgen` 将输入 `.cif` 转换为原胞（Primitive Cell）；
-2. **RAC 计算**：调用 `molSimplify` 提取 176 维化学自相关特征；
-3. **Zeo++ 孔隙分析**：自动调用（或首次自动下载编译）Zeo++ `network` 二进制，依次执行 `-ha -sa 1.2 1.2 5000`、`-ha -vol 1.2 1.2 50000` 与 `-ha -res`；
-4. **特征合并**：将 RAC 与 Zeo++ 特征按标准 183 维顺序合并导出为 `.csv`。
+**[`get_all_descriptors.py`](src/egmof/descriptors/get_all_descriptors.py) 四步流水线：**
+1. **原胞标准化**：调用 `pymatgen` 的 `get_primitive_structure()` 将输入 `.cif` 转换为原胞；
+2. **RAC 提取**：调用 `molSimplify.Informatics.MOF.MOF_descriptors.get_MOF_descriptors(..., 3, ...)` 计算 176 维特征并重命名对齐标准列名；
+3. **Zeo++ 孔隙分析**：调用 `Zeo++` 的 `network` 二进制（首次运行可自动下载编译），依次执行三条命令：
+   - `network -ha -sa 1.2 1.2 5000 <cif>` → 提取 `sa`, `cv`, `density`
+   - `network -ha -vol 1.2 1.2 50000 <cif>` → 提取 `vf`
+   - `network -ha -res <cif>` → 提取 `di`, `df`, `dif`
+4. **特征合并**：按标准 183 维顺序拼接导出为 `.csv`。
 
 ---
 
-### 4. 三大核心模型架构详解
+### 4. 三大核心模型架构与数学原理详解
 
-#### ① `Prop2Desc` — 性质到描述符的条件扩散模型 (`src/egmof/prop2desc/`)
-- **核心网络**：`Unet1D`（`in_channels=96`, `dim=183`, `dim_mults=[1, 2]`）配合 `BetaScheduler`（默认扩散步数 `timestep=1000`）。
-- **条件机制**：支持四种条件模式——`numeric`（连续数值目标，最常用）、`binary`（二分类）、`class`（多分类，通过 `nn.Embedding(num_classes, cond_dim)` 注入）以及 `null`（无条件生成）。
-- **数据标准化**：内置 `Scaler`（支持 `standard` / `minmax`），通过配置文件中的 `scaler_value`（`mean, std, target_mean, target_std`）实现性质与 183 维描述符的联合归一化与反归一化。
+#### ① `Prop2Desc` — 1D 条件去噪扩散模型 (`src/egmof/prop2desc/`)
+
+**数学公式（1D DDPM，$T = 1{,}000$）：**
+- **前向加噪过程（Forward Chain）**：
+  $$q(X_{1:T} \mid X_0) = \prod_{t=1}^T q(X_t \mid X_{t-1}), \quad q(X_t \mid X_{t-1}) = \mathcal{N}\left(\sqrt{1-\beta_t} X_{t-1},\; \beta_t I\right)$$
+  利用重参数化技巧可直接从 $X_0$ 封闭形式采样任意时刻 $t$：
+  $$q(X_t \mid X_0) = \mathcal{N}\left(\sqrt{\bar{\alpha}_t} X_0,\; (1-\bar{\alpha}_t)I\right), \quad x_t = \sqrt{\bar{\alpha}_t} x_0 + \sqrt{1 - \bar{\alpha}_t}\epsilon, \quad \bar{\alpha}_t = \prod_{s=1}^t (1-\beta_s)$$
+  代码中 [`scheduler.py`](src/egmof/prop2desc/scheduler.py) 的 `BetaScheduler` 支持 `linear`（$\beta_{\text{start}}=0.0001, \beta_{\text{end}}=0.02, T=1000$）与 `cosine`（$s=0.008$，裁剪至 $[0.0001, 0.9999]$）两种调度（索引 `0` 处前置 `0`）。
+- **反向去噪过程（Reverse Process）与训练目标**：
+  $$p_\theta(X_{0:T}) = p(X_T)\prod_{t=1}^T p_\theta(X_{t-1} \mid X_t), \quad p_\theta(X_{t-1} \mid X_t) = \mathcal{N}\left(\mu_\theta(X_t, t, c),\; \sigma_t^2 I\right)$$
+  变分下界简化为噪声预测 MSE 损失：`F.mse_loss(pred_noise, noise)`（$t \sim \mathcal{U}\{1, \dots, 1000\}$，优化器 `AdamW(lr=0.0003)`）。
+- **逐步采样更新（`sample()`）**：从 $t = 1000 \dots 1$ 迭代：
+  $$\mu_\theta(x_t, t, c) = \frac{1}{\sqrt{\alpha_t}}\left(x_t - \frac{1-\alpha_t}{\sqrt{1-\bar{\alpha}_t}}\epsilon_\theta(x_t, t, c)\right), \quad x_{t-1} = \mu_\theta + \sigma_t z, \quad \sigma_t = \sqrt{\beta_t \frac{1-\bar{\alpha}_{t-1}}{1-\bar{\alpha}_t}}$$
+
+**`Unet1D` 张量流水线（[`model.py`](src/egmof/prop2desc/model.py) & [`unet.py`](src/egmof/prop2desc/unet.py)）：**
+1. **输入填充与条件拼接**：`parse_descriptor` 将 `[B, 183]` 重塑为 `[B, 1, 183]`，并零填充 1 维至 `dim_mults[-1]=2` 的倍数 `[B, 1, 184]`；`get_cond_batch` 将条件向量（支持 `numeric`、`binary`、`class` 的 `nn.Embedding` 或 `null`）扩展至 `[B, 1, 184]` 并沿通道维拼接为 `[B, 2, 184]`；
+2. **初始卷积与时间步嵌入**：`init_conv`（`Conv1d(2, 96, k=7, p=3)`）输出 `[B, 96, 184]` 并保留残差 `r`；`time_mlp` 经 `SinusoidalPosEmb(96, theta=10000) → Linear(96, 384) → GELU → Linear(384, 384)` 生成时间条件向量；
+3. **两级下采样（`downs`）**：通道维度为 `[(96, 96), (96, 192)]`，每级包含 2 个 `ResnetBlock`（`Conv1d(k=3,p=1)` + `RMSNorm` + FiLM 仿射调制 `x*(scale+1)+shift` + `SiLU` + `Dropout`）、`Residual(PreNorm(LinearAttention(heads=4, dim_head=32)))`，第 0 级通过 `Conv1d(96, 96, k=4, s=2, p=1)` 下采样至 `[B, 96, 92]`，第 1 级输出 `[B, 192, 92]`；
+4. **瓶颈层（`mid`）**：`ResnetBlock(192, 192) → Residual(PreNorm(Attention(192, heads=4, dim_head=32))) → ResnetBlock(192, 192)`，保持 `[B, 192, 92]`；
+5. **两级上采样与输出**：每级通过跳跃连接拼接（`288 → 192`、`192 → 96`）与 `Upsample(scale_factor=2, mode='nearest') + Conv1d(k=3, p=1)` 恢复至 `[B, 96, 184]`；与初始残差 `r` 拼接为 `[B, 192, 184]`，经 `ResnetBlock(192, 96) → Conv1d(96, 1, k=1)` 输出 `[B, 1, 184]`；
+6. **切片与反归一化**：采样完成后切片 `[:, :, :183]`，经 `Scaler.decode()` 还原为原始物理量纲的 183 维描述符。
+
+---
 
 #### ② `Desc2MOF` — 描述符到 MOF 序列的 Transformer (`src/egmof/desc2mof/`)
-- **网络结构**：基于 Transformer Encoder-Decoder（默认 `hid_dim=256`, `num_heads=8`, `num_layers=3`, `dropout=0.1`, `max_token_len=512`），将 183 维连续描述符向量编码后自回归解码为离散 MOF Token 序列。
-- **结构化词表体系**：
-  - **特殊控制 Token**：`[PAD]=0`, `[SOS]=1`, `[EOS]=2`, `[SEP]=3`；
-  - **构筑模块与连接 Token**：
-    - `topology`（**1,286** 种网络拓扑）
-    - `metal_node`（**534** 种金属节点，如 `N331`）
-    - `metal_edge`（**20** 种金属边）
-    - `selfies`（**30** 种有机配体 SELFIES 子词 Token，支持组合出未见过的全新配体）
-    - `cn`（**11** 种配位数 Token，用于约束拓扑与构筑单元的配位匹配）。
-- **MOF 命名格式**：解码后映射为 `topology+N1+N2+E1+E2`（例如 `ilc+N431+E173`）；当包含新生成有机边时，边位置直接以包含 `[Lr]` 连接位点标记的 SELFIES 字符串表示。
-- **训练与解码**：训练时结合标准 Seq2Seq 交叉熵损失与可选结构组合惩罚损失（`cal_combination_loss`）；推理时使用 `generate_beam` 进行集束搜索（`beam_width=topk`, `temperature`）。
 
-#### ③ `MOF2Desc` — 反向验证与排序器 (`src/egmof/mof2desc/`)
-- **网络结构**：`MOFEncoder`（Transformer Encoder，`latent_dim=128`, `hid_dim1=64`, `hid_dim2=32`, `desc_dim=183`），复用 `Desc2MOF` 的描述符归一化 `scaler`。
-- **WMSE 筛选机制**：接收 `Desc2MOF` 生成的 `num_samples × topk` 条候选序列，先用 `_parse_mof_output` 检验语法与 `[SEP]` 结构完整性，再预测其 183 维描述符，按以下加权均方误差挑选每个样本的最佳候选：
-  $$\text{WMSE} = \sum_{i=1}^{183} w_i \cdot (\hat{d}_i - d_i^{\text{target}})^2$$
-  其中权重 $w_i$ 来自目标任务配置文件中的 `feature_importances`（如随机森林特征重要性）。
-- **可选性质打分**：若配置了 `skmodel_ckpt_dir`（`.pkl` 格式的 `scikit-learn` 模型），通过 `sk_predict` 对反归一化后的预测描述符估算最终目标性质 `pred_value`。
+**1,885-Token 精确词表布局（[`dataset.py`](src/egmof/desc2mof/dataset.py)）：**
+
+| Token 类别 | ID 范围 | 数量 | 说明 |
+| :--- | :---: | :---: | :--- |
+| 特殊控制符 | `0..3` | 4 | `PAD=0`, `SOS=1`, `EOS=2`, `SEP=3` |
+| `topology.txt` | `4..1289` | 1,286 | 拓扑网络类型（如 `ilc`, `pcu`） |
+| `metal_node.txt` | `1290..1823` | 534 | 预定义金属节点（如 `N331`, `N431`） |
+| `metal_edge.txt` | `1824..1843` | 20 | 预定义金属边 |
+| `selfies.txt` | `1844..1873` | 30 | 有机配体 SELFIES 子词（含 `[Lr]` 连接位点标记） |
+| `cn.txt` | `1874..1884` | 11 | 配位数约束（`[CN_2]`..`[CN_10]`, `[CN_12]`, `[CN_24]`） |
+
+标准序列格式（`max_token_len=512`）：`[SOS] + topo + ([CN_k] + bb_or_selfies_tokens + [SEP])* + [EOS]`（最多包含 2 个节点与 2 个边片段）。
+
+**Encoder–Decoder 架构（[`desc2mof/model.py`](src/egmof/desc2mof/model.py)）：**
+- **Encoder**：`EmbeddingWithPositionalEncoding`（`Linear(1, 256)` + 正弦位置编码 `max_len=512`，`Dropout(0.1)`）将 `[B, 183, 1]` 映射为 `[B, 183, 256]`，经 3 层 `TransformerEncoder`（`d_model=256, nhead=8, dim_feedforward=1024, dropout=0.1`）输出编码记忆 `memory [B, 183, 256]`；
+- **Decoder**：`TokenEmbedding(1885, 256)` + `PositionalEncodingOnly(256, dropout=0.1)` 经 3 层带因果上三角掩码（`triu`）的 `TransformerDecoder`（`d_model=256, nhead=8, ff_dim=1024`）与 `Linear(256, 1885)` 输出 logits `[B, T, 1885]`。
+
+**训练损失与代码实现细节：**
+- **交叉熵损失**：
+  $$L_{CE} = -\frac{1}{N} \sum_{i=1}^B \sum_{t=1}^T \mathbf{1}[y_{i,t} \neq \text{PAD}] \log p_{i,t,y_{i,t}}, \quad p_{i,t,v} = \text{softmax}(z_{i,t})_v$$
+- **结构组合惩罚损失（论文定义）**：
+  $$L_{comb} = \frac{1}{B} \sum_{i=1}^B \sum_{t=1}^T \sum_{v \notin V_{i,t}} p_{i,t,v}$$
+  用于惩罚在当前预测拓扑下属于非法集合 $v \notin V_{i,t}$ 的概率质量。
+- **代码实现细节说明**：在当前仓库的 `Desc2MOF.training_step` 中，实际仅计算 `F.cross_entropy(logits.view(-1, 1885), target_output.view(-1), ignore_index=0)`（配合 `AdamW(lr=1e-3)` 与 `warmup_steps=0.1` 的余弦学习率调度）；而 [`config/desc2mof_training_config.yaml`](config/desc2mof_training_config.yaml) 中的 `alpha: 0.1` 及 `desc2mof/model.py` 文档注释中提到的 `cal_combination_loss` 目前仅作为预留配置/注释存在，未在训练步中实际调用。
+
+**两种解码模式与四步 `is_valid` 校验：**
+- **`generate_beam`（默认推理）**：`run_desc2mof` 使用标准集束搜索（`beam_width=5`, `temperature=1.0`），支持 EOS 锁定及可选的 GNMT 长度惩罚 `((5 + L)/6)^{0.6}`；
+- **`generate_beam_session_greedy`**：先对拓扑进行 beam 扩展，再对最多 `max_blocks=4` 个构筑块依次进行 `CN + 首 Token` 的 beam 扩展，随后调用 `greedy_until_sep` 贪心解码 SELFIES 子词直到遇到 `[SEP]`/`[EOS]`/`[PAD]`；
+- **`is_valid` 四步规则（[`desc2mof/utils.py`](src/egmof/desc2mof/utils.py)）**：
+  1. 去除 `EOS`/`PAD` 后序列非空；
+  2. 首 Token `seq[0]` 存在于 `topo_cn_dict`，提取期望配位数列表 `expected_cns = node_cns + [2] * edge_count`；
+  3. 按 `SEP_TOKEN_ID` 分段并剥离 `CN_IDS`，要求有效片段数 `len(clean_segments) == len(expected_cns)`；
+  4. 单 Token 构筑单元必须满足 `bb_cn_dict[tok] == exp_cn`；多 Token SELFIES 必须满足 `[Lr]` 出现次数等于 `exp_cn`，且能通过 `selfies_str == selfies.encoder(selfies.decoder(selfies_str))` 的往返一致性校验。
+
+---
+
+#### ③ `MOF2Desc` — 反向验证器与 WMSE 排序 (`src/egmof/mof2desc/`)
+
+- **网络结构（[`mof2desc/model/model.py`](src/egmof/mof2desc/model/model.py)）**：`MOFEncoder` 使用 `Embedding(1885, 256, padding_idx=0)`、可学习 `[CLS]` 向量（`[1, 1, 256]`）及 `pos_emb: Embedding(513, 256)`，送入 3 层 Pre-Norm `TransformerEncoder`（`d_model=256, nhead=8, dim_feedforward=512, activation="gelu", norm_first=True`）与 `LayerNorm(256)`，提取 `[CLS]` 表示经残差 MLP（`256 → 256 (GELU, Dropout 0.1) → 256`）与 `Linear(256, 183)` 输出预测描述符。
+  > **实现细节提示**：[`config/mof2desc_training_config.yaml`](config/mof2desc_training_config.yaml) 中配置的 `latent_dim: 128, hid_dim1: 64, hid_dim2: 32` 在 `MOF2Desc.__init__` 中并未被使用（实际硬编码维度为 `256`）。
+- **训练目标**：纯 MSE 损失 `F.mse_loss(y_hat, y)`，优化器 `AdamW(lr=1e-3)` + `0.05` 预热比例的余弦调度，复用 `Desc2MOF` 的描述符归一化 `Scaler`。
+- **加权均方误差（WMSE）引导筛选**：对每个样本的 `topk` 条有效候选序列，结合随机森林特征重要性权重 $w_d$（`feature_importances`）计算：
+  $$\text{WMSE}(x, \hat{x}) = \frac{\sum_{d=1}^{183} w_d (x_d - \hat{x}_d)^2}{\sum_{d=1}^{183} w_d}$$
+  选取 WMSE 最小且满足 `wmse < 0.5`（默认 `wmse_target=0.5`）的候选作为最终输出。
 
 ---
 
 ### 5. 3D 晶体结构组装与新配体构建 (`src/egmof/builder/`)
 
-当调用 `egmof.generate(..., build_cif=True, cif_dir=..., new_bb_dir=...)` 时，EGMOF 会自动完成从符号序列到 3D 晶体文件（`.cif`）的实体化构建：
-1. **新配体识别与 3D 构筑 (`make_bbs.py` / `selfies2bb.py`)**：自动检测含 `[Lr]` 连接位点标记的新型 SELFIES 字符串，将其转换为分子三维坐标并调用 **xTB** 进行半经验量子化学几何优化，保存为 `.xyz` 构筑单元文件；
-2. **PORMAKE 拓扑组装 (`build_MOFs.py`)**：结合目标拓扑（`topology`）、金属节点（`N*`）与有机边（`E*` 或新生成的 `.xyz`），通过 `pormake` 组装完整三维周期性晶体；
-3. **几何合理性过滤**：自动过滤晶胞边长 `< 4.5 Å` 或 xTB 优化失败的异常结构（对应结果行 `cif=None`）。
+当调用 `egmof.generate(..., build_cif=True, cif_dir=..., new_bb_dir=...)` 时，EGMOF 自动完成从离散 Token 到 3D 周期性晶体（`.cif`）的实体化流程：
+
+1. **新配体 3D 构象生成与半经验优化（[`selfies2bb.py`](src/egmof/builder/selfies2bb.py)）**：
+   - 将含 `[Lr]` 的 SELFIES 解码为 SMILES（`RDKit MolFromSmiles(..., sanitize=True)`），将 `[Lr]` 临时替换为 `H` 并 `Chem.AddHs`；
+   - 使用 `ETKDGv3` 生成初始 3D 构象，随后调用 **`xtb <xyz> --gfn 2 --opt tight --chrg 0 --uhf 0`** 进行半经验量子化学几何优化（可选回退至 RDKit `UFF` / `MMFF94`，`maxIters=2000`）；
+   - 将原 `[Lr]` 位点恢复为虚拟连接原子 `X`（`atomicNum=0`），通过 `set_dummy_X_bond_length(..., target_len=0.75)` 将连接键长标准化为 `0.75 Å`，导出为扩展 XYZ 格式。
+2. **构筑单元分类保存（[`make_bbs.py`](src/egmof/builder/make_bbs.py)）**：跳过 `[Lr]` 数量 `< 2` 的无效片段；`cn == 2` 保存为有机边 `Gen_E{n}.xyz`，`cn > 2` 保存为有机节点 `Gen_N{n}.xyz`。
+3. **PORMAKE 拓扑组装与几何过滤（[`build_MOFs.py`](src/egmof/builder/build_MOFs.py)）**：调用 `pm.Builder().build_by_type(_topology, _node_bbs, _edge_bbs)` 组装三维晶体，并自动过滤以下异常结构（对应结果行 `cif=None`）：
+   - 晶胞原子数 `n_atoms > 5000`（标记 `"Many Atoms"`）；
+   - 不含金属原子 `not has_metal`（标记 `"COF"`）；
+   - 晶胞最小边长 `min(cellpar[:3]) < 4.5 Å` 或最大边长超出阈值（`1e9`）。
 
 ---
 
-### 6. 预置配置与性质任务矩阵 (`config/`)
+### 6. 数据集、基准测试结果与局限性分析
 
-仓库内置了丰富的任务配置，可直接用于复现论文实验或微调迁移：
+#### 6.1 训练语料与测试基准统计
+- **`Desc2MOF` / `MOF2Desc` 通用预训练语料**：约 **500,000** 个 PORMAKE 理论 MOF（按 `70%` 训练 / `15%` 验证 / `15%` 测试划分，`Desc2MOF` Token 准确率达 `0.80`）。
+- **H₂ 吸附基准（77 K, 5 bar, RASPA GCMC）**：**18,463** 个与预训练集完全不重叠的 PORMAKE MOF（均值 `15.87 g/L`，标准差 `7.49 g/L`，范围 `0–37.77 g/L`）；小数据消融覆盖 `1,000`、`2,200`、`5,000`、`10,000`、`18,463` 五个规模（对比 MOFFUSION/MOFDiff 所需的 `250k–290k` 样本）。
+- **29 类多样化性质数据集**：横跨 PORMAKE、hMOF（137,652）、CoRE MOF（10,143）、QMOF（20,373）及文本挖掘实验数据库，涵盖气体吸附/扩散/选择性、带隙（bandgap）、CBM/VBM、实验密度与热稳定性等。
 
-- **数据效率消融 (`config/h2uptake/`)**：提供 `1000.yaml`、`2200.yaml`、`5000.yaml`、`10000.yaml`、`18463.yaml`，用于验证不同样本规模下的 H₂ 吸附生成性能；
+#### 6.2 核心实验结果汇总
+
+| 基准任务 | 关键指标与对比结果 |
+| :--- | :--- |
+| **H₂ 吸附（77 K, 5 bar）** | • 平均结构有效率 **94%**（摘要报告 >94%），$\varepsilon = 1\sigma$ 条件命中率 **91%**，全面超越 MOFDiff、MOFFUSION 与 GA 基线<br>• 无条件生成均值 `17.36 g/L`（std `7.49 g/L`）；条件生成（10–30 g/L）平均偏差约 `2.93 g/L`<br>• **WMSE 引导解码**：相比无引导版本命中率提升 **+5.44%**<br>• **计算效率**：每 epoch 训练时间减少 **53%**，显存占用减少 **82%** |
+| **29 类多样化性质** | • 跨 29 个数据集平均有效率 **87%**（全部 >62%，hMOF/PORMAKE >90%），平均命中率 **83%**（$\mu, \mu\pm\sigma$ 三目标） |
+| **QMOF 带隙生成** | • MOFFUSION 与 GA 因受限于 PORMAKE 构筑库而失败；MOFDiff 丢弃了 >65% 数据（有效率 29%，命中率 64%）<br>• **EGMOF 成功处理 85% 数据，实现 73% 有效率与 78% 命中率** |
+| **新构筑单元与可合成性** | • 发现 **20 个全新有机节点**与 **63 个全新有机边**（合成复杂度评分全部满足 `SCScore < 4`）<br>• 29 个数据集中共有 **120 个**生成的 MOF 同时通过 `MOFChecker + MOSAEC` 严格化学校验（H₂ 基准中占 10 个） |
+
+#### 6.3 论文指出的四大局限性
+1. **边界外推能力受限**：当目标设为极值边界（如 `0` 或 `37.77 g/L`）时，生成分布会明显向极值偏移，但难以稳定精确触及边界本身；
+2. **高度依赖“描述符–性质”相关性**：条件命中率与 183 维描述符到目标性质的随机森林拟合优度 $R^2$ 呈正相关，若某性质无法被 RAC/Zeo++ 有效表征，生成效果会下降；
+3. **实验晶体与理论假设域差距（Domain Gap）**：`Desc2MOF` 仅在理论 PORMAKE MOF 上预训练，其描述符空间与 CoRE/QMOF/文本挖掘实验 MOF 存在部分不重合，导致实验库上的结构有效率相对偏低；
+4. **实验条件范围与代理模型评估**：文本挖掘数据集仅筛选了对合成/测试条件波动不敏感的性质；29 类数据集的大规模评估主要依赖 `PMTransformer` 代理模型（辅以部分 GCMC 抽样验证）。
+
+---
+
+### 7. 预置配置与代码模块职责总览
+
+#### 预置配置文件 (`config/`)
+- **数据效率消融 (`config/h2uptake/`)**：提供 `1000.yaml`、`2200.yaml`、`5000.yaml`、`10000.yaml`、`18463.yaml`；
 - **29 类多性质基准 (`config/various_dataset/`)**：
   - **气体吸附**：`CO2`（298 K, 0.5/2.5 bar）、`CH4`（298 K, 0.5/0.9/2.5/4.5/35.0 bar）、`H2`（77 K, 2.0/100.0 bar）、`N2`（`N2uptake`, `Nitrogen_298_0.9`）、`O2`（`O2uptake`）、`Ar`（`Ar_uptake`）、`Kr`（273 K, 1.0/5.0/10.0 bar）、`Xe`（273 K, 1.0/5.0/10.0 bar）、`1bar`；
-  - **热力学与传质**：`henry_co2`（CO₂ 亨利系数）、`diffusivity_log`、`N2diffusivity_dilute_log`、`O2diffusivity_dilute_log`；
-  - **电子与物理性质**：`bandgap`（带隙）、`cbm`（导带底）、`vbm`（价带顶）、`density`（密度）、`tsr`（热稳定性）。
-- **Zenodo 预训练权重（[records/19362907](https://zenodo.org/records/19362907)）**：包含通用 `desc2mof_best.ckpt`（79 MB）、`mof2desc_best.ckpt`（29 MB）、多任务 `prop2desc_ckpt.zip`（3.0 GB）与随机森林评估模型 `rf_ckpt.zip`（3.5 GB），支持通过 `from egmof import download_all` 一键拉取。
+  - **热力学与传质**：`henry_co2`、`diffusivity_log`、`N2diffusivity_dilute_log`、`O2diffusivity_dilute_log`；
+  - **电子与物理性质**：`bandgap`、`cbm`、`vbm`、`density`、`tsr`。
 
----
-
-### 7. 代码模块职责总览
+#### 代码模块职责表
 
 | 模块 / 文件 | 核心职责 |
 | :--- | :--- |
@@ -139,10 +220,10 @@ EGMOF 选用 **183 维固定顺序特征** 作为“性质空间”与“MOF 结
 | [`src/egmof/utils.py`](src/egmof/utils.py) / [`constants.py`](src/egmof/constants.py) | 配置加载、标准化 `Scaler` 构建、特征名读取及 Zenodo 权重下载工具 |
 | [`src/egmof/data/`](src/egmof/data/) | 统一 `LightningDataModule` 与 `CSVDataset` / `TextSplitDataset` / `JsonSplitDataset` |
 | [`src/egmof/prop2desc/`](src/egmof/prop2desc/) | 1D 条件扩散模型（`Prop2Desc`、`Unet1D`、`BetaScheduler`、采样与训练） |
-| [`src/egmof/desc2mof/`](src/egmof/desc2mof/) | 描述符到 MOF Token 序列模型（`Desc2MOF`、词表字典、Beam Search 解码） |
+| [`src/egmof/desc2mof/`](src/egmof/desc2mof/) | 描述符到 MOF Token 序列模型（`Desc2MOF`、1,885 词表、Beam Search 与 `is_valid` 校验） |
 | [`src/egmof/mof2desc/`](src/egmof/mof2desc/) | MOF Token 到描述符反向预测模型（`MOF2Desc`、`MOFEncoder`） |
 | [`src/egmof/descriptors/`](src/egmof/descriptors/) | 183 维 RAC（`molSimplify`）+ `Zeo++` 描述符一键提取工具 |
-| [`src/egmof/builder/`](src/egmof/builder/) | SELFIES 转 3D 构筑单元（`xTB`）与 `PORMAKE` MOF 晶体（`.cif`）组装工具 |
+| [`src/egmof/builder/`](src/egmof/builder/) | SELFIES 转 3D 构筑单元（`RDKit` + `xTB`）与 `PORMAKE` MOF 晶体（`.cif`）组装工具 |
 
 ---
 

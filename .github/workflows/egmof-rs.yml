@@ -1,0 +1,62 @@
+name: egmof-rs
+
+# Builds and tests the standalone Rust ONNX engine on all three desktop OSes.
+# The Windows job compiles the DirectML execution provider; the Linux / macOS
+# jobs compile the CPU-only path (DirectML is gated to target_os = "windows").
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'egmof-rs/**'
+      - '.github/workflows/egmof-rs.yml'
+  pull_request:
+    paths:
+      - 'egmof-rs/**'
+      - '.github/workflows/egmof-rs.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: egmof-rs-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-test:
+    name: build + test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    defaults:
+      run:
+        working-directory: egmof-rs
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Toolchain versions
+        run: |
+          rustc --version
+          cargo --version
+
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            egmof-rs/target
+          key: egmof-rs-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('egmof-rs/Cargo.lock') }}
+          restore-keys: egmof-rs-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Build (release, locked)
+        run: cargo build --release --locked
+
+      - name: Unit tests (release, locked)
+        run: cargo test --release --locked
+
+      # Starts the real binary, so a missing ONNX Runtime / DirectML library fails here.
+      - name: CLI smoke test
+        run: cargo run --release --locked -- generate --help

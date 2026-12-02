@@ -29,7 +29,7 @@
 
 经验法则：**神经网络以 ONNX 图的形式跨过边界；控制流和簿记逻辑重新实现。** 导出时会对神经网络图做数值检查（`scripts/export_onnx.py`，`max |diff| ≤ 1e-2`；解码器实际约 10⁻⁶）；RF 图与 scikit-learn 的差值只打印、不设阈值。重新实现的部分才是 bug 藏身之处，所以测试都放在那里。
 
-两个导出细节。解码器包装层用普通矩阵乘法重写了多头注意力（`_mha_forward`），这样导出的图里没有在不同运行时语义可能不同的融合算子。另外解码器导出时**没有 KV 缓存**：每一步都把整个前缀重算一遍，第 `t` 步要做 `O(t)` 次投影加 `O(t²)` 的注意力，整条长度为 `T` 的序列就是 `O(T²)` 到 `O(T³)`；缓存 key/value 后第 `t` 步只要 `O(t)`。把缓存的 key/value 作为额外的 ONNX 输入输出，是下一个显而易见的提速点。
+两个导出细节。解码器包装层用普通矩阵乘法重写了多头注意力（`_mha_forward`），这样导出的图里没有在不同运行时语义可能不同的融合算子。另外解码器导出时**没有 KV 缓存**：每一步都把整个前缀重算一遍，所以长度为 `T` 的序列要做 `O(T²)` 的工作（第 `t` 步要把投影、前馈层和输出头在全部 `t` 个位置上再算一遍）。自注意力还带来一个 `O(T³)` 项，但在这个模型规模下（`d = 256`，3 层），即使 `T = 512` 也只占约 12% 的工作量。缓存 key/value 后，每一步只需处理一个新位置。把缓存的 key/value 作为额外的 ONNX 输入输出，是下一个显而易见的提速点。
 
 ## 7.2 那些 bug，以及各自是怎么抓到的
 
@@ -37,7 +37,7 @@
 
 | Bug | 症状 | 怎么发现的 |
 | --- | --- | --- |
-| `max_len = 64` | 束在配体中间被截断 → 无效 | 构筑块库统计（有机构筑块 SELFIES 中位数 44 个 token、最长 298；只看连接体：中位数 36、最长 92）；40 个金标准库 MOF 里有 7 个超过 64 个 token |
+| `max_len = 64` | 束在配体中间被截断 → 无效 | 构筑块库统计（全部 248 个有机构筑块 SELFIES 中位数 44 个 token、最长 298；只看二连接的边：中位数 36、最长 92）；40 个金标准库 MOF 里有 7 个超过 64 个 token |
 | GNMT α = 0.6 始终开启；长度把 SOS 也算进去 | 束的排名与 Python 不同 | 读 `run_desc2mof`；如果把 SOS 计入长度（整体加 1），对拍测试的 `gnmt_strong_k5` 会失败 |
 | scaler 丢了 `eps`，还把 `std≈0` 换成 1 | 27 列上送给 Desc2MOF 的输入不同 | `std_all.csv` 有 27 个精确的 0（第 2 章） |
 | SELFIES 没有映射回名字 | `filename` 里是原始 SELFIES | 语法金标准测试会和 Python 比较名字 |
@@ -50,7 +50,7 @@
 
 **由原始代码生成的金标准文件。** 拿重写的代码和它自己比，什么也证明不了。`egmof-rs/tests/parity/make_fixtures.py` 导入*原始*的 Python 函数并记录它们的输出：
 
-* `grammar` → `tests/data/grammar_golden.json`：433 条序列（用真实的 `bb2tkn` 搭出的 40 个随机库 MOF，加上 11 种破坏方式：删掉一个片段、重复 `[SEP]`、换错构筑块、首个 token 不是拓扑、在 64 处截断、少一个 `[Lr]`、改掉一个 SELFIES 符号、CN token 标错、构筑块位置放了 SELFIES 符号、配体里混进节点 token、序列中间多出一个 `[SOS]`）。文件保存了 Python 的判定、*一字不差的失败原因字符串*和名字；`tests/grammar.rs` 必须全部复现。唯一例外是配体里混进非 SELFIES token：Rust 会指出是哪个 token，Python 只看到 SELFIES 解码失败，所以这类用例只比较判定。CI 会重新生成这个文件，内容一变就失败；`tests/test_grammar.py` 从 Python 一侧再检查一遍。
+* `grammar` → `tests/data/grammar_golden.json`：433 条序列（用真实的 `bb2tkn` 搭出的 40 个随机库 MOF，加上 11 种破坏方式：删掉一个片段、重复 `[SEP]`、换错构筑块、首个 token 不是拓扑、在 64 处截断、少一个 `[Lr]`、改掉一个 SELFIES 符号、CN token 标错、构筑块位置放了 SELFIES 符号、配体里混进节点 token、序列中间多出一个 `[SOS]`；另有空序列和只有拓扑两个边界情况）。文件保存了 Python 的判定、*一字不差的失败原因字符串*和名字；`tests/grammar.rs` 必须全部复现。唯一例外是配体里混进非 SELFIES token：Rust 会指出是哪个 token，Python 只看到 SELFIES 解码失败，所以这类用例只比较判定。CI 会重新生成这个文件，内容一变就失败；`tests/test_grammar.py` 从 Python 一侧再检查一遍。
 * `onnx` → 一个很小的随机 `Desc2MOF`（真实的类，`hid_dim = 32`），用真实的包装层导出，再加上 PyTorch 的 `generate_beam` 在 8 种配置下返回的序列。有两处设计让测试数据不至于“放水”：把交叉注意力的权重放大，让不同描述符解码出不同的束（否则把样本弄混的 bug 根本看不出来）；再导出第二个解码器，除了偏向 `[PAD]` 以外完全相同，让存活的束真的会输出 `[PAD]`。如果没有束结束、没有存活束输出 `[PAD]`，或者某组束搜索配置里所有样本解码出同样的束，`make_fixtures.py` 会拒绝生成测试数据。`tests/parity.rs` 用 ONNX Runtime 全部重放：**155/155 条束完全相同**。同一个目录还能当 `--models-dir`，做一次 `generate` 冒烟测试，它只检查每个阶段都能跑通（随机权重生成不出语法有效的 MOF）。
 
 **变异检查：测试会失败吗？** 不会失败的测试只是装饰品。下面每个 bug 都被故意植入过，而且必须让对拍测试失败：把 SOS 计入长度；长度每步加 2；冻结的束长度还在增长；按原始分数而不是惩罚后的分数排名；忽略温度；只跑 `max_len − 1` 步；所有行都读第 0 个样本的编码器记忆；记忆缓存按存活行的个数而不是集合来判断；在最后一个位置而不是最后一个非 `[PAD]` 位置读输出；导出解码器时漏掉 `[PAD]` 掩码。十个全部被抓到。第一版测试数据漏掉了其中三个（SOS 计入长度、缓存判断、`[PAD]` 位置读取），所以现在才放大交叉注意力、加上偏向 `[PAD]` 的解码器，并检查样本之间确有差异。配置列表看起来有点怪（α = 2 配温度 1.3、一组截断在 5 个 token），也是同样的原因。
@@ -65,7 +65,7 @@
 # Python 一侧（CPU 就够）
 pip install torch --index-url https://download.pytorch.org/whl/cpu
 pip install lightning transformers "pandas<3" scikit-learn selfies omegaconf einops pyyaml tqdm requests "numpy<2" pytest onnx onnxscript onnxruntime
-python -m pytest -q tests                                              # 16 个 Python 测试
+python -m pytest -q tests                                              # 19 个 Python 测试
 
 # Rust 一侧
 python egmof-rs/tests/parity/make_fixtures.py onnx /tmp/egmof-parity

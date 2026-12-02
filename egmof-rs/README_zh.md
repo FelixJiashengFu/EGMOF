@@ -44,13 +44,13 @@ cargo build --release
 | `--hit-window` | prop2desc 的 `target_std` | 汇总里命中率窗口的半宽 |
 | 其余 | 同英文版表格 | `--target`、`--num-samples`、`--sampler/--steps`、`--topk`、`--temperature`、`--wmse-target`、`--device`、`--seed` |
 
-**连不上 ONNX Runtime 下载源时**：用 Python 包 `onnxruntime` 自带的动态库链接，命令见英文版第 2 节（设置 `ORT_LIB_LOCATION`、`ORT_PREFER_DYNAMIC_LINK=1`、`LD_LIBRARY_PATH`）。
+**连不上 ONNX Runtime 下载源时**：用 Python 包 `onnxruntime`（需 ≥ 1.31）自带的动态库链接，命令见英文版第 2 节。三个环境变量（`ORT_LIB_LOCATION`、`ORT_PREFER_DYNAMIC_LINK=1`、`LD_LIBRARY_PATH`）要 `export`，之后每次 `cargo` 命令和运行 `./target/release/egmof-rs` 时都要在；`cargo test` 不会启动 ONNX Runtime，请用一次简短的 `generate` 检查环境。
 
 ## 3. 怎样保证与 Python 一致
 
 | 测试 | 比较内容 | 位置 |
 | --- | --- | --- |
-| 语法 | Rust `check` / `decode_token2mof` 与 Python `is_valid` / `decode_token2mof`，433 条序列（40 个真实库内 MOF + 11 类人为破坏），连失败原因字符串都要一致（配体片段里混入非 SELFIES token 时只比较判定） | `tests/grammar.rs` |
+| 语法 | Rust `check` / `decode_token2mof` 与 Python `is_valid` / `decode_token2mof`，433 条序列（40 个用真实拓扑与构筑块库随机组装的 MOF、对它们的 11 类人为破坏共 391 条，以及空序列和只有拓扑两个边界情况），连失败原因字符串都要一致（配体片段里混入非 SELFIES token 时只比较判定） | `tests/grammar.rs` |
 | 束搜索 | Rust 经 ONNX Runtime 的束搜索 vs PyTorch `Decoder.generate_beam`（随机初始化的小模型）：**8 种配置共 155 条束**逐 token 一致（束宽 1–5、温度 1.0–1.7、α = 0 / 0.6 / 1.0 / 2.0、被 `max_len` 截断的情形，以及一个偏向 `[PAD]`、让存活束输出 `[PAD]` 的解码器）；故意植入的 10 种 bug（长度、记忆、缓存、`[PAD]` 处理等）每一种都会让它失败 | `tests/parity.rs` |
 | 冒烟测试 | 同一套小模型上跑 `inspect` 与 `generate`（DDIM 和 DDPM）；只检查每个阶段都能跑通（随机权重生成不出语法有效的 MOF，测试数据里也没有 `rf_model.onnx`） | CI 的 `parity` 任务 |
 | 单元测试 | 噪声调度（含 DDIM 用真实噪声还原 `x0`）、scaler 的 `eps` 位置（含 desc2mof 编码/解码两步）、GNMT 公式、选束与通过规则 | `src/*.rs` |
@@ -63,7 +63,7 @@ cargo build --release
 
 | 项目 | 之前 | 现在 | 影响 |
 | --- | --- | --- | --- |
-| `--max-len` 默认值 | 64 | 512 | 库内有机构筑块很长：248 个的 SELFIES 中位数 44 个 token（只看连接体：中位数 36、最长 92；有机节点 N704 有 298 个）；金标准 40 个库内 MOF 里有 7 个超过 64，会被截断成无效束 |
+| `--max-len` 默认值 | 64 | 512 | 库内有机构筑块很长：248 个的 SELFIES 中位数 44 个 token（只看二连接的边：中位数 36、最长 92；六连接有机节点 N704 有 298 个）；金标准 40 个库内 MOF 里有 7 个超过 64，会被截断成无效束 |
 | 长度惩罚 | 恒为 α = 0.6，长度把 SOS 也算进去 | 默认关闭，长度不含 SOS | Python 的 `run_desc2mof` 调 `generate_beam` 时没开惩罚 |
 | scaler 的 `eps` | 丢掉了，`std≈0` 时改成除以 1 | 与 Python 逐处一致：`(x − mean)/(std + 1e-6)` | 有 27 列描述符标准差恰为 0，这些列送进 Desc2MOF 的数完全不同 |
 | MOF 名称 | 库内配体直接打印 SELFIES | 经 `selfies2bb` 还原为 `pcu+N101+E1` | 40 个金标准库内 MOF 里 36 个含 SELFIES 配体 |
@@ -75,7 +75,7 @@ cargo build --release
 
 ## 5. 实测基准
 
-表格见英文版第 5 节。注意：那些数字是**修复之前**测的（相当于 `--max-len 64 --length-penalty 0.6`），Rust 有效率偏低（84–86% vs 97%）与 64 token 截断吻合；用新默认值重新测量尚未完成。
+表格见英文版第 5 节。注意：那些数字是**修复之前**测的：当时 `max_len = 64`、GNMT α = 0.6 且长度计入 SOS、scaler 在 `std≈0` 时除以 1（不加 eps）、DDIM 多跑一步（`--steps 50` 实际调用 51 次）。只有前两项能用参数近似（`--max-len 64 --length-penalty 0.6`，而且现在长度不含 SOS），所以现版本无法复现这些数字。Rust 在“有效且 WMSE < 0.5”一列偏低（84–86% vs 97%）与 64 token 截断吻合；用新默认值重新测量尚未完成。
 
 ## 许可证
 

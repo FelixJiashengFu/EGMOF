@@ -77,13 +77,15 @@ Zeo++ (Willems *et al.*, *Microporous Mesoporous Mater.* **149**, 134 (2012)) co
 
 | Column | Meaning | Why a chemist cares |
 | --- | --- | --- |
-| `sa` | accessible surface area (Å²) | more surface → more adsorption sites |
+| `sa` | accessible surface area per volume (m² cm⁻³, Zeo++ `ASA_m^2/cm^3`) | more surface → more adsorption sites |
 | `cv` | unit-cell volume (Å³) | normalises everything else |
 | `density` | crystal density (g cm⁻³) | converts gravimetric ↔ volumetric uptake |
 | `vf` | void fraction | how much of the crystal is empty |
 | `di` | largest included sphere (Å) | size of the biggest cavity |
 | `df` | largest free sphere (Å) | biggest molecule that can *diffuse through* |
 | `dif` | largest included sphere along the free path (Å) | cavity size along that path |
+
+**Units are part of the descriptor.** Zeo++ prints the surface area three ways on one line (`ASA_A^2` per cell, `ASA_m^2/cm^3`, `ASA_m^2/g`). The training data use m² cm⁻³: `sa` in `mean_all.csv` is 1769 ± 783, an intensive quantity, whereas a per-cell area would spread like `cv` (20568 ± 20991 Å³). Until this guide's companion PR, `get_all_descriptors.py` stored the per-cell value, which is off by the factor `cv / 10⁴ Å³` and so differs from cell to cell. Descriptors computed from new CIFs (for example when training Prop2Desc on your own data) would have reached the models in the wrong unit.
 
 For volumetric H₂ uptake (g/L) at 77 K and 5 bar, Fig. 5c of the paper shows that `vf` and `sa` are the descriptors the diffusion model shifts most (Region 1: high feature importance and high EMD). Fig. 5a shows the direction, which surprises many readers: the generated void fraction *falls* as the target rises (median ≈ 0.73 at 10 g/L, ≈ 0.49 at 20 g/L, ≈ 0.28 at 30 g/L). Volumetric capacity counts molecules per litre of crystal, so the model moves towards denser frameworks with small pores rather than the emptiest ones.
 

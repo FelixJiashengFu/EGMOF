@@ -82,7 +82,7 @@ print(df.head())
 | Column     | Description                        |
 | ---------- | ---------------------------------- |
 | `*`        | RAC descriptors (from molSimplify) |
-| `sa`       | Surface area (Zeo++)               |
+| `sa`       | Accessible surface area per volume, m²/cm³ (Zeo++ `ASA_m^2/cm^3`) |
 | `cv`       | Crystal volume (Zeo++)             |
 | `density`  | Density (Zeo++)                    |
 | `vf`       | Pore volume fraction (Zeo++)       |
@@ -90,6 +90,8 @@ print(df.head())
 | `df`       | Largest free sphere (Zeo++)        |
 | `dif`      | Pore accessibility (Zeo++)         |
 | `filename` | CIF filename                       |
+
+`examples/descriptors.csv` was written by an older version: it still has molSimplify's raw RAC names (`f-sbu-*`, `f-link-*`) and the per-cell surface area (`ASA_A^2`) in `sa`. Divide that `sa` by `cv` and multiply by 10⁴ to get m²/cm³.
 
 ### Zeo++ Installation
 

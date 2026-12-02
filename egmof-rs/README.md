@@ -60,7 +60,7 @@ cargo build --release
 | `generate` flag | Default | Meaning |
 | --- | --- | --- |
 | `--target` | 25.0 | property value to condition on |
-| `--num-samples` | 64 | descriptor samples (= output rows) |
+| `--num-samples` | 64 | descriptor samples; each yields at most one MOF (its best of `--topk` beams), so the CSV has at most this many rows: only samples whose pick is grammar-valid with WMSE < `--wmse-target` are written |
 | `--sampler`, `--steps` | `ddim`, 50 | `ddpm` always uses all `T` steps |
 | `--topk` | 5 | beam width |
 | `--temperature` | 1.0 | `log_softmax(logits / T)` in beam search |
@@ -73,14 +73,17 @@ cargo build --release
 
 ### Building where the ONNX Runtime CDN is unreachable
 
-`ort` downloads prebuilt binaries at build time. Behind a firewall, link against the library shipped in the `onnxruntime` Python wheel instead:
+`ort` downloads prebuilt binaries at build time. Behind a firewall, link against the library shipped in the `onnxruntime` Python wheel instead (Linux shown; on macOS use the `.dylib` and `DYLD_LIBRARY_PATH`):
 
 ```bash
-pip install onnxruntime
+pip install -U "onnxruntime>=1.31"   # Cargo.lock pins ort 2.0.0-rc.15, which requests ONNX Runtime C API 31
 CAPI=$(python -c "import onnxruntime, os; print(os.path.join(os.path.dirname(onnxruntime.__file__), 'capi'))")
 ln -sf "$CAPI"/libonnxruntime.so.1.* "$CAPI/libonnxruntime.so"; ln -sf "$CAPI"/libonnxruntime.so.1.* "$CAPI/libonnxruntime.so.1"
-ORT_LIB_LOCATION=$CAPI ORT_PREFER_DYNAMIC_LINK=1 LD_LIBRARY_PATH=$CAPI cargo test --release
+export ORT_LIB_LOCATION=$CAPI ORT_PREFER_DYNAMIC_LINK=1 LD_LIBRARY_PATH=$CAPI   # keep these set for every cargo command
+cargo test --release && cargo build --release
 ```
+
+The binary is linked dynamically, so `LD_LIBRARY_PATH=$CAPI` must also be set whenever you run `./target/release/egmof-rs`; without the variables a later `cargo build` tries the CDN again. `cargo test` starts ONNX Runtime only when `EGMOF_PARITY_DIR` is set, and `--help` / `inspect` never do, so check the setup with a short `generate` run: an ONNX Runtime older than 1.31 fails there with "The requested API version [31] is not available".
 
 ---
 
@@ -88,7 +91,7 @@ ORT_LIB_LOCATION=$CAPI ORT_PREFER_DYNAMIC_LINK=1 LD_LIBRARY_PATH=$CAPI cargo tes
 
 | Test | What it compares | Where |
 | --- | --- | --- |
-| Grammar | `validator::check` / `decode_token2mof` vs. Python `is_valid` / `decode_token2mof` on 433 sequences (40 real library MOFs + 11 kinds of corruption), including the exact failure-reason strings (except for a non-SELFIES token inside a linker, where only the verdict is compared) | `tests/grammar.rs`, `tests/data/grammar_golden.json` |
+| Grammar | `validator::check` / `decode_token2mof` vs. Python `is_valid` / `decode_token2mof` on 433 sequences (40 MOFs assembled at random from the real topology and building-block library, 391 corruptions of them of 11 kinds, and 2 edge cases: empty and topology-only), including the exact failure-reason strings (except for a non-SELFIES token inside a linker, where only the verdict is compared) | `tests/grammar.rs`, `tests/data/grammar_golden.json` |
 | Beam search | `beam::generate_beam` through ONNX Runtime vs. PyTorch `Decoder.generate_beam` on a tiny random Desc2MOF: **155 beams in 8 configurations** (beam widths 1–5, temperature 1.0–1.7, GNMT α = 0 / 0.6 / 1.0 / 2.0, a run capped by `max_len`, and a decoder biased so that live beams emit `[PAD]`) must match token for token; ten planted bugs (length, memory, cache, `[PAD]` handling, …) each make it fail | `tests/parity.rs`, fixtures from `tests/parity/make_fixtures.py onnx` |
 | Smoke run | `inspect` + `generate` (DDIM and DDPM) on the same tiny exported models; checks only that every stage runs (random weights give no grammar-valid MOFs and the fixtures have no `rf_model.onnx`) | CI job `parity` |
 | Unit | schedules (incl. DDIM recovering `x0` from oracle noise), scaler `eps` placement (incl. the desc2mof encode/decode hops), GNMT formula, beam selection and the pass rule | `src/*.rs` |
@@ -103,7 +106,7 @@ The golden files are produced **by the original Python functions**, not by a re-
 
 | Area | Before | Now | Why it matters |
 | --- | --- | --- | --- |
-| `--max-len` default | 64 | 512 | Library organic blocks are long: median 44 SELFIES tokens over all 248 (linkers alone: median 36, max 92; the organic node N704: 298); 7 of the 40 golden library MOFs need more than 64 tokens and were cut off, which shows up as invalid beams |
+| `--max-len` default | 64 | 512 | Library organic blocks are long: median 44 SELFIES tokens over all 248 (two-connected edges alone: median 36, max 92; the hexatopic organic node N704: 298); 7 of the 40 golden library MOFs need more than 64 tokens and were cut off, which shows up as invalid beams |
 | Length penalty | always α = 0.6, length counted SOS | off by default (`--length-penalty`), length excludes SOS like Python | Python's `run_desc2mof` calls `generate_beam` without the penalty |
 | Scaler `eps` | dropped; `std ≈ 0` replaced by 1 | `(x − mean)/(std + 1e-6)` exactly where Python uses it | 27 descriptor columns have std = 0, so the inputs to Desc2MOF differed on those columns |
 | MOF names | raw SELFIES printed for library linkers | mapped back through `selfies2bb` (`pcu+N101+E1`) | 36 of 40 golden library MOFs contain a SELFIES linker |
@@ -117,7 +120,7 @@ The golden files are produced **by the original Python functions**, not by a re-
 
 ## 5. Measured Benchmark (RTX 2080 8 GB, `num_samples=64`, `topk=5`, Target H₂ = `25.0 g/L`)
 
-> These numbers were measured **before** the parity fixes above, i.e. with `--max-len 64 --length-penalty 0.6` and the old scaler and DDIM conventions. To reproduce that configuration, pass those two flags. The lower validity of Rust (84–86 % vs. 97 %) is consistent with the 64-token cap; a re-measurement with the new defaults is still to be done.
+> These numbers were measured **before** the parity fixes above: `--max-len 64`, GNMT α = 0.6 with SOS counted in the length, the old `std ≈ 0 → 1` scaler (no eps) and the old `steps + 1` DDIM schedule (51 network calls for `--steps 50`). Only the first two can be approximated with flags (`--max-len 64 --length-penalty 0.6`; the length now excludes SOS), so the current binary cannot reproduce these numbers. The lower Rust pass rate in the 'Valid & WMSE < 0.5' column (84–86 % vs. 97 %) is consistent with the 64-token cap; a re-measurement with the new defaults is still to be done.
 
 | Engine / Mode | `Prop2Desc` | `Desc2MOF` (`k=5`) | `MOF2Desc` + Valid + RF | **Total Gen Time** | Valid & WMSE < 0.5 | Predicted H₂ (`mean ± std`) | Hit Rate ($\pm 1\sigma = 7.49$ g/L) |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |

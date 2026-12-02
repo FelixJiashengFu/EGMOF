@@ -29,7 +29,7 @@
 
 Rule of thumb: **neural networks cross the boundary as ONNX graphs; control flow and bookkeeping are re-implemented.** Neural-network graphs are checked numerically at export (`scripts/export_onnx.py`, `max |diff| ≤ 1e-2`; for the decoder it is ~10⁻⁶); for the RF graph the difference from scikit-learn is only printed. The re-implemented parts are where bugs hide, so that is where the tests are.
 
-Two export details. The decoder wrapper re-implements multi-head attention with plain matrix products (`_mha_forward`) so the exported graph has no fused kernels whose semantics differ between runtimes. And the decoder is exported **without a KV cache**: each step re-runs the whole prefix, so step `t` costs `O(t)` projections plus `O(t²)` attention, i.e. `O(T²)` to `O(T³)` for a whole sequence of length `T`; with cached keys/values step `t` costs `O(t)`. Adding cached keys/values as extra ONNX inputs/outputs is the obvious next speed-up.
+Two export details. The decoder wrapper re-implements multi-head attention with plain matrix products (`_mha_forward`) so the exported graph has no fused kernels whose semantics differ between runtimes. And the decoder is exported **without a KV cache**: each step re-runs the whole prefix, so a sequence of length `T` costs `O(T²)` work (step `t` repeats the projections, feed-forward layers and output head for all `t` positions). Self-attention adds an `O(T³)` term, but at this model size (`d = 256`, 3 layers) it is only about 12 % of the work even at `T = 512`. With cached keys/values each step handles one new position. Adding cached keys/values as extra ONNX inputs/outputs is the obvious next speed-up.
 
 ## 7.2 The bugs, and how each was caught
 
@@ -37,7 +37,7 @@ The first port worked and was fast, but it diverged from Python in ways that a q
 
 | Bug | Symptom | How it was found |
 | --- | --- | --- |
-| `max_len = 64` | beams truncated mid-linker → invalid | library statistics (organic blocks: median 44 SELFIES tokens, max 298; linkers alone: median 36, max 92); 7 of 40 golden library MOFs exceed 64 tokens |
+| `max_len = 64` | beams truncated mid-linker → invalid | library statistics (all 248 organic blocks: median 44 SELFIES tokens, max 298; two-connected edges alone: median 36, max 92); 7 of 40 golden library MOFs exceed 64 tokens |
 | GNMT α = 0.6 always on; length counted SOS | different beam ranking from Python | reading `run_desc2mof`; the parity test's `gnmt_strong_k5` run fails if SOS is counted in the length (a constant +1) |
 | scaler `eps` dropped, `std≈0 → 1` | different Desc2MOF inputs on 27 columns | `std_all.csv` has 27 exact zeros (Chapter 2) |
 | SELFIES not mapped back to names | raw SELFIES as `filename` | the grammar golden test compares names with Python |
@@ -50,7 +50,7 @@ Everything else (`topk ≥ 1`, `max_len ≤ 512`, scaler mode, metadata lengths)
 
 **Golden files from the original code.** A re-implementation tested against itself proves nothing. `egmof-rs/tests/parity/make_fixtures.py` imports the *original* Python functions and records their outputs:
 
-* `grammar` → `tests/data/grammar_golden.json`: 433 sequences (40 random library MOFs built with the real `bb2tkn`, plus 11 kinds of corruption: dropped segment, double `[SEP]`, wrong building block, non-topology first token, truncation at 64, a missing `[Lr]`, a mutated SELFIES symbol, relabelled CN tokens, a SELFIES symbol in a building-block slot, a node token inside a linker, and a stray `[SOS]` in the middle). Python's verdicts, *exact failure-reason strings* and names are stored; `tests/grammar.rs` must reproduce them. The one exception is a non-SELFIES token inside a linker: Rust names the token, Python only sees its SELFIES decoder fail, so for those cases only the verdict is compared. CI regenerates the file and fails if it changed, and `tests/test_grammar.py` checks it from the Python side.
+* `grammar` → `tests/data/grammar_golden.json`: 433 sequences (40 random library MOFs built with the real `bb2tkn`, plus 11 kinds of corruption: dropped segment, double `[SEP]`, wrong building block, non-topology first token, truncation at 64, a missing `[Lr]`, a mutated SELFIES symbol, relabelled CN tokens, a SELFIES symbol in a building-block slot, a node token inside a linker, and a stray `[SOS]` in the middle; plus 2 edge cases, an empty and a topology-only sequence). Python's verdicts, *exact failure-reason strings* and names are stored; `tests/grammar.rs` must reproduce them. The one exception is a non-SELFIES token inside a linker: Rust names the token, Python only sees its SELFIES decoder fail, so for those cases only the verdict is compared. CI regenerates the file and fails if it changed, and `tests/test_grammar.py` checks it from the Python side.
 * `onnx` → a tiny random `Desc2MOF` (real class, `hid_dim = 32`), exported with the real wrappers, plus the sequences PyTorch's `generate_beam` returns in 8 configurations. Two choices keep the fixture honest: the cross-attention weights are scaled up so that different descriptors decode to different beams (otherwise a bug that mixes up samples goes unseen), and a second decoder, identical except for a bias towards `[PAD]`, makes live beams emit `[PAD]`. `make_fixtures.py` refuses to write fixtures in which no beam finishes, no live beam emits `[PAD]`, or every sample of a beam run decodes to the same beams. `tests/parity.rs` replays everything through ONNX Runtime: **155/155 beams identical**. The same directory doubles as a `--models-dir` for a `generate` smoke run, which only checks that every stage runs (random weights give no grammar-valid MOFs).
 
 **Mutation checks: can the test fail?** A test that cannot fail is decoration. Each of these bugs was planted on purpose and must make the parity test fail: SOS counted in the length; the length growing by 2 per step; a frozen beam's length still growing; ranking by the raw instead of the penalised score; temperature ignored; `max_len − 1` steps; every row reading sample 0's encoder memory; the memory cache keyed on the number of live rows instead of the set; the output read at the last position instead of the last non-`[PAD]` one; and a decoder exported without the `[PAD]` mask. All ten are caught. The first version of the fixture missed three of them (SOS in the length, the cache bug and the `[PAD]` read), which is why it now scales cross-attention, adds the `[PAD]` decoder and checks that samples differ. The odd-looking configuration list (α = 2 with temperature 1.3, a run capped at 5 tokens) exists for the same reason.
@@ -65,7 +65,7 @@ Everything else (`topk ≥ 1`, `max_len ≤ 512`, scaler mode, metadata lengths)
 # Python side (CPU is enough)
 pip install torch --index-url https://download.pytorch.org/whl/cpu
 pip install lightning transformers "pandas<3" scikit-learn selfies omegaconf einops pyyaml tqdm requests "numpy<2" pytest onnx onnxscript onnxruntime
-python -m pytest -q tests                                              # 16 Python tests
+python -m pytest -q tests                                              # 19 Python tests
 
 # Rust side
 python egmof-rs/tests/parity/make_fixtures.py onnx /tmp/egmof-parity

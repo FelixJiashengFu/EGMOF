@@ -187,7 +187,7 @@ $$D_{d}^{\text{scope}}(a) = \sum_{i \in S_{\text{start}}} \sum_{j \in S_{\text{s
 | **合计** | — | — | — | — | **183** |
 
 7 维 **Zeo++** 几何描述符的精确物理定义如下：
-- `sa`（`ASA_A^2`）：可及比表面积；
+- `sa`（`ASA_m^2/cm^3`）：按体积计的可及比表面积（m²/cm³，与训练数据同单位；旧版代码曾误存每个晶胞的 `ASA_A^2`）；
 - `cv`（`Unitcell_volume`）：晶胞体积；
 - `density`（`Density`）：晶体骨架密度；
 - `vf`（`AV_Volume_fraction`）：可及孔隙体积分数（Void Fraction）；
@@ -827,7 +827,7 @@ EGMOF/
 │   └── guide/                             # 学习指南：zh/ 与 en/ 各 7 章 + TEXTBOOKS.md 教材对应总表
 ├── tests/                                 # pytest：扩散公式、语法校验金标准、WMSE 选束
 ├── scripts/
-│   ├── download_task_ckpt.py              # 下载各任务的 Prop2Desc 权重
+│   ├── download_task_ckpt.py              # 下载 H2 吸附（18463）任务的全部权重：Desc2MOF、MOF2Desc、Prop2Desc 与 RF
 │   └── export_onnx.py                     # 导出 ONNX 图 + metadata.json，供 egmof-rs 使用
 ├── egmof-rs/                              # Rust ONNX 推理引擎（DDPM/DDIM、束搜索、校验、选束）与对拍测试
 ├── .github/workflows/                     # CI：egmof-rs 构建 + 对拍，Python 测试

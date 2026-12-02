@@ -138,7 +138,7 @@ Computed with a probe radius of **`1.2 Å`** (`-ha` high-accuracy mode) by [`src
 
 1. **Primitive Cell Standardization** (`cif_to_rac`): Loads the `.cif` via `pymatgen.io.cif.CifParser` and converts it to its primitive cell via `s.get_primitive_structure()` before invoking `molSimplify`'s `get_MOF_descriptors(..., 3, ...)`.
 2. **Zeo++ Pore Analysis** (`cif_to_zeo`): Executes three `network` commands (auto-downloading and compiling Zeo++ from GitHub if missing):
-   - `network -ha -sa 1.2 1.2 5000 <cif>` (5,000 MC samples) $\rightarrow$ `sa` (`ASA_A^2`, accessible surface area), `cv` (`Unitcell_volume`), `density` (`Density`).
+   - `network -ha -sa 1.2 1.2 5000 <cif>` (5,000 MC samples) $\rightarrow$ `sa` (`ASA_m^2/cm^3`, accessible surface area per volume, the unit of the training data; older code stored the per-cell `ASA_A^2` by mistake), `cv` (`Unitcell_volume`), `density` (`Density`).
    - `network -ha -vol 1.2 1.2 50000 <cif>` (50,000 MC samples) $\rightarrow$ `vf` (`AV_Volume_fraction`, void fraction).
    - `network -ha -res <cif>` $\rightarrow$ `di` (largest included sphere), `df` (largest free sphere), `dif` (largest included sphere along free path).
 3. **Column Normalization & Merge** (`_rename_rac_columns`): Maps `f-sbu-*` $\rightarrow$ `f-*-all`, `f-link-*` $\rightarrow$ `f-lig-*`, and appends `-all` to `(D_mc|D_lc|D_func|mc|lc|func)-*` before exporting the 183 columns + `filename`.
@@ -678,7 +678,7 @@ EGMOF/
 │   └── guide/                  # Study guide: zh/ and en/ (7 chapters each) + TEXTBOOKS.md
 ├── tests/                      # pytest: diffusion formulas, grammar golden file, WMSE selection
 ├── scripts/
-│   ├── download_task_ckpt.py   # Download per-task Prop2Desc checkpoints
+│   ├── download_task_ckpt.py   # Download all H2-uptake (18463) checkpoints: Desc2MOF, MOF2Desc, Prop2Desc, RF
 │   └── export_onnx.py          # Export ONNX graphs + metadata.json for egmof-rs
 ├── egmof-rs/                   # Rust ONNX engine (DDPM/DDIM, beam search, validation, selection) + parity tests
 ├── .github/workflows/          # CI: egmof-rs build + parity, Python tests

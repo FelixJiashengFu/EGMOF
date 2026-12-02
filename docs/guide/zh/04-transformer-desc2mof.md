@@ -54,7 +54,7 @@ EGMOF 的 SELFIES 字母表有 30 个符号（`selfies.txt`），包括表示连
 
 按原始分数排名：`A·EOS`（−1.1）> `A·B·EOS`（−1.6）。
 
-**长度惩罚**：原始对数概率偏爱短序列（每多一个 token 就多扣概率）。GNMT（Wu 等，2016）除以 `lp(L) = ((5 + L)/6)^α`，`L` 是生成的 token 数（含 EOS）。α = 0.6 时：`A·EOS` → −1.1 / 1.097 = −1.003；`A·B·EOS` → −1.6 / 1.188 = −1.346。这里顺序不变，但在很长的 MOF 序列里（一个典型的库内连接体约 36 个 SELFIES token），惩罚可能改变哪些束活下来。
+**长度惩罚**：原始对数概率偏爱短序列（每多一个 token 就多扣概率）。GNMT（Wu 等，2016）除以 `lp(L) = ((5 + L)/6)^α`，`L` 是生成的 token 数（含 EOS）。α = 0.6 时：`A·EOS` → −1.1 / 1.097 = −1.003；`A·B·EOS` → −1.6 / 1.188 = −1.346。这里顺序不变，但在很长的 MOF 序列里（一个典型的二连接库内连接体约 36 个 SELFIES token），惩罚可能改变哪些束活下来。
 
 **EGMOF 实际用的是哪种**：`Decoder.generate_beam` *支持* GNMT 惩罚（`use_gnmt_length_penalty=True`），但 `run_desc2mof` 调用时用的是默认值 **`False`**，`temperature = 1`，`max_token_len = 512`。第一版 `egmof-rs` 写死了 α = 0.6，`--max-len` 默认只有 64 个 token；本指南配套的 PR 恢复了 Python 的默认值（`--length-penalty 0`、`--max-len 512`），并用逐 token 测试证明两边相等（第 7 章）。
 
@@ -71,7 +71,7 @@ EGMOF 的 SELFIES 字母表有 30 个符号（`selfies.txt`），包括表示连
 
 1. 用 `k = 1`（贪心）重做玩具例子，得到哪条序列？
 2. α = 2 时，`A·EOS` 和 `A·B·EOS` 的惩罚后分数是多少？顺序变了吗？
-3. 为什么 `max_len = 64` 对 EGMOF 太小？（提示：第 1 章的连接体长度中位数；拓扑 token、两个中位长度的有机连接体（各带 CN 和 SEP）和 EOS 已经需要 `1 + 2·(1 + 36 + 1) + 1 = 78` 个 token，还没算节点。）
+3. 为什么 `max_len = 64` 对 EGMOF 太小？（提示：第 1 章的边连接体长度中位数；拓扑 token、两个中位长度的边连接体（各带 CN 和 SEP）和 EOS 已经需要 `1 + 2·(1 + 36 + 1) + 1 = 78` 个 token，还没算节点。）
 4. *（读代码）* 在 `egmof-rs/src/beam.rs` 里找到处理冻结束的地方，以及用 `lens[b] + 1` 实现“EOS 计入长度、SOS 不计入”的地方。
 
 <details><summary>答案</summary>

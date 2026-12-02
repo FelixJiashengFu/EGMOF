@@ -54,7 +54,7 @@ At inference the decoder generates left to right. Greedy decoding keeps the sing
 
 Final ranking with raw scores: `A·EOS` (−1.1) > `A·B·EOS` (−1.6).
 
-**Length penalty.** Raw log-probabilities favour short sequences (every token costs probability). GNMT (Wu *et al.*, 2016) divides by `lp(L) = ((5 + L)/6)^α`, where `L` counts generated tokens including EOS. With α = 0.6: `A·EOS` → −1.1 / 1.097 = −1.003; `A·B·EOS` → −1.6 / 1.188 = −1.346. Same order here, but in long MOF sequences (a typical library linker is ~36 SELFIES tokens) the penalty can change which beams survive.
+**Length penalty.** Raw log-probabilities favour short sequences (every token costs probability). GNMT (Wu *et al.*, 2016) divides by `lp(L) = ((5 + L)/6)^α`, where `L` counts generated tokens including EOS. With α = 0.6: `A·EOS` → −1.1 / 1.097 = −1.003; `A·B·EOS` → −1.6 / 1.188 = −1.346. Same order here, but in long MOF sequences (a typical two-connected library linker is ~36 SELFIES tokens) the penalty can change which beams survive.
 
 **What EGMOF actually uses.** `Decoder.generate_beam` *supports* the GNMT penalty (`use_gnmt_length_penalty=True`), but `run_desc2mof` calls it with the default **`False`**, `temperature = 1`, and `max_token_len = 512`. The first version of `egmof-rs` hard-coded α = 0.6 and defaulted to a maximum of 64 tokens (`--max-len 64`); this guide's companion PR restored Python's defaults (`--length-penalty 0`, `--max-len 512`) and proves equality with a token-for-token test (Chapter 7).
 
@@ -71,7 +71,7 @@ Final ranking with raw scores: `A·EOS` (−1.1) > `A·B·EOS` (−1.6).
 
 1. Redo the toy example with `k = 1` (greedy). Which sequence do you get?
 2. With α = 2, what are the penalised scores of `A·EOS` and `A·B·EOS`? Does the order change?
-3. Why is `max_len = 64` too small for EGMOF? (Hint: Chapter 1, median linker length; the topology token, two median organic linkers (each with its CN and SEP) and EOS already need `1 + 2·(1 + 36 + 1) + 1 = 78` tokens, before any node.)
+3. Why is `max_len = 64` too small for EGMOF? (Hint: Chapter 1, median edge-linker length; the topology token, two median edge linkers (each with its CN and SEP) and EOS already need `1 + 2·(1 + 36 + 1) + 1 = 78` tokens, before any node.)
 4. *(Code)* In `egmof-rs/src/beam.rs`, find where frozen beams are handled and where `lens[b] + 1` implements "EOS counts, SOS does not".
 
 <details><summary>Answers</summary>

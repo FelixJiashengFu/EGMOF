@@ -4,15 +4,24 @@ name: egmof-rs
 # The Windows job compiles the DirectML execution provider; the Linux / macOS
 # jobs compile the CPU-only path (DirectML is gated to target_os = "windows").
 
+# The parity job also runs when the Python code it is compared against changes.
 on:
   push:
     branches: [main]
     paths:
       - 'egmof-rs/**'
+      - 'scripts/export_onnx.py'
+      - 'src/egmof/desc2mof/**'
+      - 'src/egmof/prop2desc/**'
+      - 'src/egmof/mof2desc/**'
       - '.github/workflows/egmof-rs.yml'
   pull_request:
     paths:
       - 'egmof-rs/**'
+      - 'scripts/export_onnx.py'
+      - 'src/egmof/desc2mof/**'
+      - 'src/egmof/prop2desc/**'
+      - 'src/egmof/mof2desc/**'
       - '.github/workflows/egmof-rs.yml'
   workflow_dispatch:
 
@@ -51,12 +60,66 @@ jobs:
           key: egmof-rs-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('egmof-rs/Cargo.lock') }}
           restore-keys: egmof-rs-${{ runner.os }}-${{ runner.arch }}-
 
+      - name: Format and lint
+        if: runner.os == 'Linux'
+        run: |
+          cargo fmt --check
+          cargo clippy --release --locked --all-targets -- -D warnings
+
       - name: Build (release, locked)
         run: cargo build --release --locked
 
+      # Unit tests + grammar parity against the committed Python golden file.
       - name: Unit tests (release, locked)
         run: cargo test --release --locked
 
       # Starts the real binary, so a missing ONNX Runtime / DirectML library fails here.
       - name: CLI smoke test
         run: cargo run --release --locked -- generate --help
+
+  # Token-for-token beam-search parity with the original PyTorch code, plus an end-to-end
+  # `generate` run, on tiny randomly initialised models exported by the real export script.
+  parity:
+    name: parity with PyTorch (ubuntu)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            egmof-rs/target
+          key: egmof-rs-parity-${{ runner.os }}-${{ hashFiles('egmof-rs/Cargo.lock') }}
+          restore-keys: egmof-rs-parity-${{ runner.os }}-
+
+      - name: Install CPU PyTorch and the model dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install torch --index-url https://download.pytorch.org/whl/cpu
+          pip install lightning transformers "pandas<3" scikit-learn selfies omegaconf einops \
+                      pyyaml tqdm requests "numpy<2" onnx onnxscript onnxruntime
+
+      - name: Generate fixtures from the original Python code
+        run: |
+          python egmof-rs/tests/parity/make_fixtures.py grammar "$RUNNER_TEMP/grammar"
+          python egmof-rs/tests/parity/make_fixtures.py onnx "$RUNNER_TEMP/parity"
+          # The committed grammar golden file must equal a fresh regeneration.
+          cmp "$RUNNER_TEMP/grammar/grammar_golden.json" egmof-rs/tests/data/grammar_golden.json
+
+      - name: Beam parity + end-to-end smoke run
+        working-directory: egmof-rs
+        env:
+          EGMOF_PARITY_DIR: ${{ runner.temp }}/parity
+        run: |
+          cargo test --release --locked --test parity -- --nocapture
+          cargo run --release --locked -- inspect --models-dir "$EGMOF_PARITY_DIR"
+          cargo run --release --locked -- generate --models-dir "$EGMOF_PARITY_DIR" \
+            --num-samples 4 --sampler ddim --steps 5 --max-len 48 --output "$RUNNER_TEMP/out.csv"
+          cargo run --release --locked -- generate --models-dir "$EGMOF_PARITY_DIR" \
+            --num-samples 2 --sampler ddpm --topk 2 --max-len 16

@@ -236,3 +236,11 @@ output/
 # macOS Finder metadata
 .DS_Store
 ._*
+
+# The `test*` pattern above is meant for scratch files; keep the real test suites.
+!/tests/
+!/tests/**
+!/egmof-rs/tests/
+!/egmof-rs/tests/**
+/tests/**/__pycache__/
+/egmof-rs/tests/**/__pycache__/

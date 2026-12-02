@@ -1,0 +1,77 @@
+# `egmof-rs`：EGMOF 的纯 Rust ONNX 推理引擎
+
+> English: [README.md](README.md) · 教程章节：[docs/guide/zh/07-rust-engine.md](../docs/guide/zh/07-rust-engine.md)
+
+`egmof-rs` 是一个不依赖 Python 运行时的命令行推理引擎，基于 **ONNX Runtime（`ort`）** 和 **`rayon`**。它在 Rust 里完整跑通 EGMOF 的“性质 → MOF”流水线（`Prop2Desc` → `Desc2MOF` → `MOF2Desc` + `is_valid` + `WMSE` + 可选随机森林），并且和原版 Python 代码做了逐 token 的对拍测试。
+
+## 功能
+
+- **零 Python 运行时**：一个编译好的二进制，读取导出的 ONNX 图和 `metadata.json`。
+- **DDPM 与快速 DDIM 采样**：1,000 步 DDPM 祖先采样（更新公式与 `Prop2Desc.sample` 相同），以及在恰好 `--steps` 个均匀时间步上的确定性 DDIM。
+- **与 Python 一致的束搜索**：每批只跑一次编码器，解码器只喂还没结束的束；EOS 锁定；GNMT 长度惩罚可选（`--length-penalty`，默认关闭，与 Python 相同）。
+- **并行语法检查**：`rayon` 加速的 `is_valid`，失败原因字符串与 Python 完全相同（`egmof-rs validate` 可直接打印），并标记“库外新配体”。
+- **硬件加速**：Windows 上可用 **DirectML GPU**（`--device dml` / `--device auto`），失败自动回落 CPU；macOS 与 Linux 编译期关闭 DirectML。
+- **工作台集成**：可作为 `zao-workbench` 的子进程后端，输出 CSV 仍是 `filename,wmse,pred_value` 三列。
+
+## 1. 从 EGMOF 权重导出 ONNX
+
+```bash
+python scripts/download_task_ckpt.py   # H2 吸附（18463）任务权重，约 174 MB
+python scripts/export_onnx.py          # 导出 ONNX + metadata.json，并逐个核对数值（max |diff| <= 1e-2）
+python scripts/export_onnx.py --help   # 其他任务：指定 checkpoint、config、RF、性质名称/单位、输出目录
+```
+
+旧版导出脚本生成的 `metadata.json` 仍可读取：缺失的 `eps` 默认 `1e-6`，`selfies2bb` 由 `bb2selfies` 反推（库里有两个构筑块共用同一个 SELFIES，想要与 Python 完全一致请重新导出）。
+
+## 2. 编译、测试、运行
+
+```bash
+cd egmof-rs
+cargo test --release      # 单元测试 + 与 Python 金标准的语法对拍
+cargo build --release
+./target/release/egmof-rs generate --models-dir models --target 25.0 --num-samples 64 \
+    --sampler ddim --steps 50 --topk 5 --device dml --output ../output/rs.csv
+./target/release/egmof-rs inspect  --models-dir models               # 查看 metadata 内容
+./target/release/egmof-rs validate --models-dir models --input t.json  # 只做语法检查，不跑模型
+```
+
+| `generate` 参数 | 默认值 | 含义 |
+| --- | --- | --- |
+| `--max-len` | **512** | 最多生成多少个 token（Python 默认值，上限 512） |
+| `--length-penalty` | **0.0** | GNMT 指数 α，0 表示关闭（Python 默认） |
+| `--hit-window` | prop2desc 的 `target_std` | 汇总里命中率窗口的半宽 |
+| 其余 | 同英文版表格 | `--target`、`--num-samples`、`--sampler/--steps`、`--topk`、`--temperature`、`--wmse-target`、`--device`、`--seed` |
+
+**连不上 ONNX Runtime 下载源时**：用 Python 包 `onnxruntime` 自带的动态库链接，命令见英文版第 2 节（设置 `ORT_LIB_LOCATION`、`ORT_PREFER_DYNAMIC_LINK=1`、`LD_LIBRARY_PATH`）。
+
+## 3. 怎样保证与 Python 一致
+
+| 测试 | 比较内容 | 位置 |
+| --- | --- | --- |
+| 语法 | Rust `check` / `decode_token2mof` 与 Python `is_valid` / `decode_token2mof`，319 条序列（40 个真实库内 MOF + 8 类人为破坏），连失败原因字符串都要一致 | `tests/grammar.rs` |
+| 束搜索 | Rust 经 ONNX Runtime 的束搜索 vs PyTorch `Decoder.generate_beam`（随机初始化的小模型）：**6 种配置共 110 条束**逐 token 一致（束宽 1–5、温度 1.0–1.7、α = 0 / 0.6 / 2.0、被 `max_len` 截断的情形） | `tests/parity.rs` |
+| 端到端 | 同一套小模型上跑 `inspect` 与 `generate`（DDIM 和 DDPM） | CI 的 `parity` 任务 |
+
+金标准全部由**原版 Python 函数**生成，不是重写一遍再自己跟自己比。CI 会重新生成语法金标准，和仓库里的文件不一致就失败。
+
+**唯一已知差异**：对多 token 的 SELFIES 片段，Python 还要求 `selfies.encoder(selfies.decoder(s)) == s`。Rust 没有 SELFIES 实现，改为要求片段里每个 token 都是 SELFIES 符号，并把库外配体标为 *novel*。语法测试断言：两边判定不同的每一条序列都被这样标记出来了。
+
+## 4. 本版修复（对齐 Python）
+
+| 项目 | 之前 | 现在 | 影响 |
+| --- | --- | --- | --- |
+| `--max-len` 默认值 | 64 | 512 | 库内配体 SELFIES 中位数 44 个 token、最长 298 个；金标准 40 个库内 MOF 里有 7 个超过 64，会被截断成无效束 |
+| 长度惩罚 | 恒为 α = 0.6，长度把 SOS 也算进去 | 默认关闭，长度不含 SOS | Python 的 `run_desc2mof` 调 `generate_beam` 时没开惩罚 |
+| scaler 的 `eps` | 丢掉了，`std≈0` 时改成除以 1 | 与 Python 逐处一致：`(x − mean)/(std + 1e-6)` | 有 27 列描述符标准差恰为 0，这些列送进 Desc2MOF 的数完全不同 |
+| MOF 名称 | 库内配体直接打印 SELFIES | 经 `selfies2bb` 还原为 `pcu+N101+E1` | 40 个金标准库内 MOF 里 36 个含 SELFIES 配体 |
+| DDIM 步数 | 实际调用网络 `steps + 1` 次 | 恰好 `steps` 次 | `--steps 50` 就是 50 步 |
+| 束搜索开销 | 每步对所有束跑解码器并复制记忆张量 | 只跑存活束，存活集合不变就不重新拷贝 | 结束的束不再浪费算力 |
+| 健壮性 | 输入异常时静默出错 | 检查空运行、`topk` 过大、`max_len > 512`、非 standard scaler、metadata 长度不匹配 | 报清楚的错误 |
+
+## 5. 实测基准
+
+表格见英文版第 5 节。注意：那些数字是**修复之前**测的（相当于 `--max-len 64 --length-penalty 0.6`），Rust 有效率偏低（84–86% vs 97%）与 64 token 截断吻合；用新默认值重新测量尚未完成。
+
+## 许可证
+
+MIT，与 EGMOF 仓库相同（见 [`../LICENSE`](../LICENSE)，© 2026 Yeonghun Kang）。`docs/figures` 中的论文配图为 CC BY 4.0（Han、Kang 等，*Nat. Commun.* 2026）。

@@ -1,5 +1,19 @@
+"""Export EGMOF checkpoints to ONNX + metadata.json for the Rust engine (egmof-rs).
+
+Every exported graph is checked against PyTorch on random inputs (max |diff| <= 1e-2).
+
+Defaults reproduce the H2-uptake (18463) task; pass other paths for other tasks, e.g.::
+
+    python scripts/export_onnx.py \
+        --prop2desc-ckpt checkpoints/prop2desc/<task>_best.ckpt \
+        --prop2desc-config config/various_dataset/<task>.yaml \
+        --rf checkpoints/rf/model_<task>.pickle \
+        --property-name "<task>" --property-unit "<unit>" --out egmof-rs/models-<task>
+"""
+
 from __future__ import annotations
 
+import argparse
 import json
 import pickle
 import sys
@@ -154,14 +168,28 @@ def _check_parity(onnx_path: Path, ort_inputs: dict[str, np.ndarray], pt_out: to
         raise RuntimeError(f"Parity check failed for {name}: max_abs_diff={max_diff}")
 
 
-def main() -> None:
+def _parse_args() -> argparse.Namespace:
     root = Path(__file__).resolve().parent.parent
-    out_dir = root / "egmof-rs" / "models"
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--prop2desc-ckpt", type=Path, default=root / "checkpoints" / "prop2desc" / "h2uptake_18463_best.ckpt")
+    p.add_argument("--prop2desc-config", type=Path, default=root / "config" / "h2uptake" / "18463.yaml")
+    p.add_argument("--rf", type=Path, default=root / "checkpoints" / "rf" / "model_h2uptake_18463.pickle",
+                   help="optional sklearn RandomForest pickle (skipped if missing)")
+    p.add_argument("--out", type=Path, default=root / "egmof-rs" / "models")
+    p.add_argument("--property-name", default="H2 uptake (77 K)")
+    p.add_argument("--property-unit", default="g/L")
+    return p.parse_args()
+
+
+def main() -> None:
+    args = _parse_args()
+    root = Path(__file__).resolve().parent.parent
+    out_dir = args.out
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    prop_ckpt = root / "checkpoints" / "prop2desc" / "h2uptake_18463_best.ckpt"
-    prop_cfg = root / "config" / "h2uptake" / "18463.yaml"
-    rf_ckpt = root / "checkpoints" / "rf" / "model_h2uptake_18463.pickle"
+    prop_ckpt = args.prop2desc_ckpt
+    prop_cfg = args.prop2desc_config
+    rf_ckpt = args.rf
 
     egmof = EGMOF(
         load_pretrained_modules=True,
@@ -307,8 +335,17 @@ def main() -> None:
         bb_cn_raw = pickle.load(f)
     with open(data_dir / "bb2selfies.pkl", "rb") as f:
         bb2selfies_raw = pickle.load(f)
+    # Not simply the inverse of bb2selfies: two library BBs share one SELFIES string.
+    with open(data_dir / "selfies2bb.pkl", "rb") as f:
+        selfies2bb_raw = pickle.load(f)
 
     vocab_size = max(MOF_ENCODE_DICT.values()) + 1
+    p2d = egmof.prop2desc
+    mults = p2d.dim_mults[-1]
+    padded_dim = p2d.dim + (-p2d.dim) % mults  # Prop2Desc.parse_descriptor zero-pads to a multiple
+    sched = p2d.scheduler
+    if not np.allclose(sched.betas[1:].cpu().numpy(), np.linspace(0.0001, 0.02, p2d.timestep), atol=1e-7):
+        raise RuntimeError("prop2desc uses a non-default beta schedule; update the 'diffusion' block")
     vocab_decode = [MOF_DECODE_DICT.get(i, "") for i in range(vocab_size)]
     dec = egmof.desc2mof.model
     meta = {
@@ -345,12 +382,14 @@ def main() -> None:
         },
         "desc2mof_mean": [float(x) for x in np.asarray(egmof._desc2mof_scaler.mean).reshape(-1)],
         "desc2mof_std": [float(x) for x in np.asarray(egmof._desc2mof_scaler.std).reshape(-1)],
+        "desc2mof_eps": float(egmof._desc2mof_scaler.eps),
         "prop2desc_scaler": {
             "mode": egmof.prop2desc.scaler.mode,
             "mean": [float(x) for x in np.asarray(egmof.prop2desc.scaler.mean).reshape(-1)],
             "std": [float(x) for x in np.asarray(egmof.prop2desc.scaler.std).reshape(-1)],
             "target_mean": float(egmof.prop2desc.scaler.target_mean),
             "target_std": float(egmof.prop2desc.scaler.target_std),
+            "eps": float(egmof.prop2desc.scaler.eps),
         },
         "sk_scaler": {
             "mode": getattr(egmof._sk_scaler, "mode", "standard"),
@@ -358,6 +397,7 @@ def main() -> None:
             "std": [float(x) for x in np.asarray(egmof._sk_scaler.std).reshape(-1)],
             "target_mean": float(egmof._sk_scaler.target_mean),
             "target_std": float(egmof._sk_scaler.target_std),
+            "eps": float(getattr(egmof._sk_scaler, "eps", 1e-6)),
         },
         "feature_importances": [float(x) for x in egmof._sk_feature_importances],
         "diffusion": {
@@ -365,8 +405,11 @@ def main() -> None:
             "scheduler_mode": "linear",
             "beta_start": 0.0001,
             "beta_end": 0.02,
+            "padded_dim": padded_dim,
         },
         "bb2selfies": {str(k): str(v) for k, v in bb2selfies_raw.items()},
+        "selfies2bb": {str(k): str(v) for k, v in selfies2bb_raw.items()},
+        "property": {"name": args.property_name, "unit": args.property_unit},
     }
     meta_path = out_dir / "metadata.json"
     meta_path.write_text(json.dumps(meta), encoding="utf-8")

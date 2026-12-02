@@ -1,9 +1,35 @@
+//! `metadata.json`: everything the Rust engine needs besides the ONNX graphs.
+//!
+//! The file is written by `scripts/export_onnx.py`. Every scaling formula here
+//! mirrors one Python class exactly, including where the `eps = 1e-6` guard is
+//! (and is not) applied, so that Rust and Python see the same numbers:
+//!
+//! | Rust call                                  | Python reference                                            |
+//! |--------------------------------------------|-------------------------------------------------------------|
+//! | `prop2desc_scaler.encode_target`           | `egmof.prop2desc.utils.Scaler.standard_encode_target`        |
+//! | `prop2desc_scaler.decode(.., add_eps=true)`| `egmof.prop2desc.utils.Scaler.standard_decode`              |
+//! | `Metadata::encode_desc2mof`                | `egmof.desc2mof.dataset.Scaler.encode` (std + eps)          |
+//! | `Metadata::decode_desc2mof`                | `egmof.desc2mof.dataset.Scaler.decode` (no eps)             |
+//! | `sk_scaler.encode`                         | `egmof.desc2mof.dataset.Scaler.encode` (std + eps)          |
+//! | `sk_scaler.decode_target(.., false)`       | `egmof.desc2mof.dataset.Scaler.decode_target` (no eps)      |
+
 use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
 
-use anyhow::{Context, Result};
+use anyhow::{bail, Context, Result};
 use serde::Deserialize;
+
+/// Default numerical guard used by every Python `Scaler` class in EGMOF.
+pub const DEFAULT_EPS: f32 = 1e-6;
+
+fn default_eps() -> f32 {
+    DEFAULT_EPS
+}
+
+fn default_padded_dim() -> usize {
+    184
+}
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct SpecialTokens {
@@ -13,7 +39,7 @@ pub struct SpecialTokens {
     pub sep: i64,
 }
 
-#[allow(dead_code)]
+/// Half-open id ranges `[start, end)` of each token family in the 1,885-token vocabulary.
 #[derive(Debug, Clone, Deserialize)]
 pub struct TokenRanges {
     pub topo_start: i64,
@@ -28,7 +54,19 @@ pub struct TokenRanges {
     pub cn_end: i64,
 }
 
-#[allow(dead_code)]
+impl TokenRanges {
+    pub fn is_topology(&self, tok: i64) -> bool {
+        (self.topo_start..self.topo_end).contains(&tok)
+    }
+    pub fn is_selfies(&self, tok: i64) -> bool {
+        (self.selfies_start..self.selfies_end).contains(&tok)
+    }
+    pub fn is_cn(&self, tok: i64) -> bool {
+        (self.cn_start..self.cn_end).contains(&tok)
+    }
+}
+
+/// A standard (z-score) scaler: `x_scaled = (x - mean) / (std + eps)`.
 #[derive(Debug, Clone, Deserialize)]
 pub struct ScalerConfig {
     pub mode: String,
@@ -36,50 +74,96 @@ pub struct ScalerConfig {
     pub std: Vec<f32>,
     pub target_mean: f32,
     pub target_std: f32,
+    #[serde(default = "default_eps")]
+    pub eps: f32,
 }
 
 impl ScalerConfig {
+    /// `(target - target_mean) / (target_std + eps)`.
     pub fn encode_target(&self, target: f32) -> f32 {
-        let denom = if self.target_std.abs() < 1e-12 {
-            1.0
+        (target - self.target_mean) / (self.target_std + self.eps)
+    }
+
+    /// Inverse of [`Self::encode_target`]. `add_eps` selects which Python class is mirrored
+    /// (`prop2desc` adds eps when decoding, `desc2mof` does not).
+    pub fn decode_target(&self, pred_scaled: f32, add_eps: bool) -> f32 {
+        let s = if add_eps {
+            self.target_std + self.eps
         } else {
             self.target_std
         };
-        (target - self.target_mean) / denom
+        pred_scaled * s + self.target_mean
     }
 
-    pub fn decode_target(&self, pred_scaled: f32) -> f32 {
-        pred_scaled * self.target_std + self.target_mean
+    /// Row-major `[n_samples, dim]` → scaled, `(x - mean) / (std + eps)`.
+    pub fn encode(&self, x_raw: &[f32], n_samples: usize, dim: usize) -> Vec<f32> {
+        standard_encode(x_raw, n_samples, dim, &self.mean, &self.std, self.eps)
     }
 
-    pub fn decode_descriptors(&self, x_scaled: &[f32], n_samples: usize, dim: usize) -> Vec<f32> {
-        let mut out = vec![0.0f32; n_samples * dim];
-        for i in 0..n_samples {
-            let row_in = &x_scaled[i * dim..(i + 1) * dim];
-            let row_out = &mut out[i * dim..(i + 1) * dim];
-            for d in 0..dim {
-                row_out[d] = row_in[d] * self.std[d] + self.mean[d];
-            }
+    /// Row-major `[n_samples, dim]` → raw, `x * (std [+ eps]) + mean`.
+    pub fn decode(
+        &self,
+        x_scaled: &[f32],
+        n_samples: usize,
+        dim: usize,
+        add_eps: bool,
+    ) -> Vec<f32> {
+        let eps = if add_eps { self.eps } else { 0.0 };
+        standard_decode(x_scaled, n_samples, dim, &self.mean, &self.std, eps)
+    }
+
+    fn check(&self, name: &str, dim: usize) -> Result<()> {
+        if self.mode != "standard" {
+            bail!(
+                "{name}: scaler mode '{}' is not supported (only 'standard')",
+                self.mode
+            );
         }
-        out
-    }
-
-    pub fn encode_descriptors(&self, x_raw: &[f32], n_samples: usize, dim: usize) -> Vec<f32> {
-        let mut out = vec![0.0f32; n_samples * dim];
-        for i in 0..n_samples {
-            let row_in = &x_raw[i * dim..(i + 1) * dim];
-            let row_out = &mut out[i * dim..(i + 1) * dim];
-            for d in 0..dim {
-                let denom = if self.std[d].abs() < 1e-12 {
-                    1.0
-                } else {
-                    self.std[d]
-                };
-                row_out[d] = (row_in[d] - self.mean[d]) / denom;
-            }
+        if self.mean.len() != dim || self.std.len() != dim {
+            bail!(
+                "{name}: expected mean/std of length {dim}, got {}/{}",
+                self.mean.len(),
+                self.std.len()
+            );
         }
-        out
+        Ok(())
     }
+}
+
+pub fn standard_encode(
+    x: &[f32],
+    n: usize,
+    dim: usize,
+    mean: &[f32],
+    std: &[f32],
+    eps: f32,
+) -> Vec<f32> {
+    debug_assert_eq!(x.len(), n * dim);
+    let mut out = vec![0.0f32; n * dim];
+    for (row_in, row_out) in x.chunks_exact(dim).zip(out.chunks_exact_mut(dim)) {
+        for d in 0..dim {
+            row_out[d] = (row_in[d] - mean[d]) / (std[d] + eps);
+        }
+    }
+    out
+}
+
+pub fn standard_decode(
+    x: &[f32],
+    n: usize,
+    dim: usize,
+    mean: &[f32],
+    std: &[f32],
+    eps: f32,
+) -> Vec<f32> {
+    debug_assert_eq!(x.len(), n * dim);
+    let mut out = vec![0.0f32; n * dim];
+    for (row_in, row_out) in x.chunks_exact(dim).zip(out.chunks_exact_mut(dim)) {
+        for d in 0..dim {
+            row_out[d] = row_in[d] * (std[d] + eps) + mean[d];
+        }
+    }
+    out
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -88,6 +172,18 @@ pub struct DiffusionConfig {
     pub scheduler_mode: String,
     pub beta_start: f32,
     pub beta_end: f32,
+    /// Descriptor length after zero-padding to a multiple of `dim_mults[-1]` (183 → 184).
+    #[serde(default = "default_padded_dim")]
+    pub padded_dim: usize,
+}
+
+/// Human-readable description of the conditioned property (optional; older exports lack it).
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct PropertyInfo {
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub unit: String,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -97,52 +193,142 @@ pub struct Metadata {
     pub special_tokens: SpecialTokens,
     pub ranges: TokenRanges,
     pub lr_token_id: i64,
+    /// topology id → expected CN of every slot (node CNs, then `2` for each edge).
     pub topo_cn_dict: HashMap<String, Vec<usize>>,
+    /// single-token building block id → its CN.
     pub bb_cn_dict: HashMap<String, usize>,
     pub desc2mof_mean: Vec<f32>,
     pub desc2mof_std: Vec<f32>,
+    #[serde(default = "default_eps")]
+    pub desc2mof_eps: f32,
     pub prop2desc_scaler: ScalerConfig,
     pub sk_scaler: ScalerConfig,
     pub feature_importances: Vec<f32>,
     pub diffusion: DiffusionConfig,
-    #[allow(dead_code)]
     #[serde(default)]
     pub bb2selfies: HashMap<String, String>,
+    /// SELFIES string → building-block name (`desc2mof/data/selfies2bb.pkl`). If absent,
+    /// it is rebuilt by inverting `bb2selfies`.
+    #[serde(default)]
+    pub selfies2bb: HashMap<String, String>,
+    #[serde(default)]
+    pub property: Option<PropertyInfo>,
 }
 
 impl Metadata {
     pub fn load(path: &Path) -> Result<Self> {
         let raw = fs::read_to_string(path)
             .with_context(|| format!("Failed to read metadata file: {}", path.display()))?;
-        let meta: Self = serde_json::from_str(&raw)
-            .with_context(|| format!("Failed to parse metadata JSON: {}", path.display()))?;
+        Self::from_json(&raw).with_context(|| format!("Invalid metadata file: {}", path.display()))
+    }
+
+    pub fn from_json(raw: &str) -> Result<Self> {
+        let mut meta: Self = serde_json::from_str(raw).context("Failed to parse metadata JSON")?;
+        if meta.selfies2bb.is_empty() && !meta.bb2selfies.is_empty() {
+            // Older exports only carry bb2selfies. Two library BBs share one SELFIES string,
+            // so invert in sorted order to stay deterministic (Python keeps the pickle's
+            // insertion order; re-export to get the exact `selfies2bb.pkl`).
+            let mut pairs: Vec<(&String, &String)> = meta.bb2selfies.iter().collect();
+            pairs.sort();
+            meta.selfies2bb = pairs
+                .into_iter()
+                .map(|(bb, sf)| (sf.clone(), bb.clone()))
+                .collect();
+        }
+        meta.check()?;
         Ok(meta)
     }
 
-    pub fn encode_desc2mof(&self, desc_raw: &[f32], n_samples: usize, dim: usize) -> Vec<f32> {
-        let mut out = vec![0.0f32; n_samples * dim];
-        for i in 0..n_samples {
-            let row_in = &desc_raw[i * dim..(i + 1) * dim];
-            let row_out = &mut out[i * dim..(i + 1) * dim];
-            for d in 0..dim {
-                let s = self.desc2mof_std[d];
-                let denom = if s.abs() < 1e-12 { 1.0 } else { s };
-                row_out[d] = (row_in[d] - self.desc2mof_mean[d]) / denom;
-            }
-        }
-        out
+    /// Number of descriptor features (183 for the published checkpoints).
+    pub fn desc_dim(&self) -> usize {
+        self.desc2mof_mean.len()
     }
 
-    pub fn decode_desc2mof(&self, desc_scaled: &[f32], n_samples: usize, dim: usize) -> Vec<f32> {
-        let mut out = vec![0.0f32; n_samples * dim];
-        for i in 0..n_samples {
-            let row_in = &desc_scaled[i * dim..(i + 1) * dim];
-            let row_out = &mut out[i * dim..(i + 1) * dim];
-            for d in 0..dim {
-                row_out[d] = row_in[d] * self.desc2mof_std[d] + self.desc2mof_mean[d];
+    /// Fail early, with a readable message, on a metadata file that does not match the models.
+    pub fn check(&self) -> Result<()> {
+        let dim = self.desc_dim();
+        if dim == 0 {
+            bail!("desc2mof_mean is empty");
+        }
+        if self.desc2mof_std.len() != dim {
+            bail!(
+                "desc2mof_std has length {}, expected {dim}",
+                self.desc2mof_std.len()
+            );
+        }
+        if self.feature_importances.len() != dim {
+            bail!(
+                "feature_importances has length {}, expected {dim}",
+                self.feature_importances.len()
+            );
+        }
+        self.prop2desc_scaler.check("prop2desc_scaler", dim)?;
+        self.sk_scaler.check("sk_scaler", dim)?;
+        if self.vocab_decode.len() != self.vocab_size {
+            bail!(
+                "vocab_decode has {} entries but vocab_size is {}",
+                self.vocab_decode.len(),
+                self.vocab_size
+            );
+        }
+        if self.diffusion.padded_dim < dim {
+            bail!(
+                "diffusion.padded_dim ({}) < descriptor dim ({dim})",
+                self.diffusion.padded_dim
+            );
+        }
+        let v = self.vocab_size as i64;
+        let r = &self.ranges;
+        for (name, s, e) in [
+            ("topo", r.topo_start, r.topo_end),
+            ("node", r.node_start, r.node_end),
+            ("edge", r.edge_start, r.edge_end),
+            ("selfies", r.selfies_start, r.selfies_end),
+            ("cn", r.cn_start, r.cn_end),
+        ] {
+            if !(0 <= s && s <= e && e <= v) {
+                bail!("token range {name} = [{s}, {e}) is outside the vocabulary (size {v})");
             }
         }
-        out
+        Ok(())
+    }
+
+    /// Raw descriptors → desc2mof input space, `(x - mean) / (std + eps)`.
+    pub fn encode_desc2mof(&self, desc_raw: &[f32], n_samples: usize) -> Vec<f32> {
+        standard_encode(
+            desc_raw,
+            n_samples,
+            self.desc_dim(),
+            &self.desc2mof_mean,
+            &self.desc2mof_std,
+            self.desc2mof_eps,
+        )
+    }
+
+    /// desc2mof space → raw descriptors, `x * std + mean` (no eps, as in Python).
+    pub fn decode_desc2mof(&self, desc_scaled: &[f32], n_samples: usize) -> Vec<f32> {
+        standard_decode(
+            desc_scaled,
+            n_samples,
+            self.desc_dim(),
+            &self.desc2mof_mean,
+            &self.desc2mof_std,
+            0.0,
+        )
+    }
+
+    pub fn property_name(&self) -> &str {
+        match &self.property {
+            Some(p) if !p.name.is_empty() => &p.name,
+            _ => "property",
+        }
+    }
+
+    pub fn property_unit(&self) -> &str {
+        self.property
+            .as_ref()
+            .map(|p| p.unit.as_str())
+            .unwrap_or("")
     }
 }
 
@@ -150,22 +336,55 @@ impl Metadata {
 mod tests {
     use super::*;
 
-    #[test]
-    fn test_scaler_roundtrip() {
-        let sc = ScalerConfig {
+    fn scaler() -> ScalerConfig {
+        ScalerConfig {
             mode: "standard".to_string(),
             mean: vec![10.0, 20.0, 30.0],
             std: vec![2.0, 4.0, 5.0],
             target_mean: 15.0,
             target_std: 5.0,
-        };
+            eps: 0.0,
+        }
+    }
+
+    #[test]
+    fn scaler_roundtrip_without_eps() {
+        let sc = scaler();
         assert!((sc.encode_target(25.0) - 2.0).abs() < 1e-6);
-        assert!((sc.decode_target(2.0) - 25.0).abs() < 1e-6);
+        assert!((sc.decode_target(2.0, false) - 25.0).abs() < 1e-6);
         let raw = vec![12.0, 24.0, 25.0];
-        let enc = sc.encode_descriptors(&raw, 1, 3);
-        let dec = sc.decode_descriptors(&enc, 1, 3);
+        let enc = sc.encode(&raw, 1, 3);
+        assert_eq!(enc, vec![1.0, 1.0, -1.0]);
+        let dec = sc.decode(&enc, 1, 3, false);
         for (a, b) in raw.iter().zip(dec.iter()) {
             assert!((a - b).abs() < 1e-5);
         }
+    }
+
+    #[test]
+    fn eps_is_applied_like_python() {
+        // Python: (x - mean) / (std + eps); prop2desc decode multiplies by (std + eps).
+        let mut sc = scaler();
+        sc.eps = 0.5;
+        let enc = sc.encode(&[12.0, 20.0, 30.0], 1, 3);
+        assert!((enc[0] - 2.0 / 2.5).abs() < 1e-6);
+        let dec_eps = sc.decode(&enc, 1, 3, true);
+        assert!(
+            (dec_eps[0] - 12.0).abs() < 1e-5,
+            "prop2desc decode is the exact inverse"
+        );
+        let dec_plain = sc.decode(&enc, 1, 3, false);
+        assert!(
+            (dec_plain[0] - (0.8 * 2.0 + 10.0)).abs() < 1e-5,
+            "desc2mof decode omits eps"
+        );
+        assert!((sc.encode_target(20.0) - 1.0 / 1.1).abs() < 1e-6);
+    }
+
+    #[test]
+    fn rejects_minmax_scaler() {
+        let mut sc = scaler();
+        sc.mode = "minmax".into();
+        assert!(sc.check("x", 3).is_err());
     }
 }

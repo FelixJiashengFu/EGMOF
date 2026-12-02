@@ -178,7 +178,7 @@ $$D_{d}^{\text{scope}}(a) = \sum_{i \in S_{\text{start}}} \sum_{j \in S_{\text{s
 
 | 作用域 / 类别 | 特征前缀 | 计算类型 | 包含原子属性 | 深度 $d$ | 维数 |
 | :--- | :--- | :--- | :--- | :---: | :---: |
-| **全晶胞（Full Unit Cell）** | `f-*-all` | 乘积 RAC | $\chi, Z, I, T, S$（5 种） | $0, 1, 2, 3$ | $5 \times 4 = \mathbf{20}$ |
+| **整个金属 SBU（Full SBU；逐个 SBU 计算后取平均，即 molSimplify 的 `f-sbu-*`）** | `f-*-all` | 乘积 RAC | $\chi, Z, I, T, S$（5 种） | $0, 1, 2, 3$ | $5 \times 4 = \mathbf{20}$ |
 | **金属中心（Metal Center）** | `mc-*-all`、`D_mc-*-all` | 乘积 + 差分 D-RAC | $\chi, Z, I, T, S$（5 种） | $0, 1, 2, 3$ | $2 \times 5 \times 4 = \mathbf{40}$ |
 | **完整配体（Full Linker）** | `f-lig-*` | 乘积 RAC | $\chi, Z, I, T, S$（5 种） | $0, 1, 2, 3$ | $5 \times 4 = \mathbf{20}$ |
 | **配体连接区（Linker Connecting）** | `lc-*-all`、`D_lc-*-all` | 乘积 + 差分 D-RAC | $\chi, Z, I, T, S, \alpha$（6 种） | $0, 1, 2, 3$ | $2 \times 6 \times 4 = \mathbf{48}$ |

@@ -27,9 +27,9 @@
 | WMSE + selection | `generate.run_mof2desc_and_select` | `wmse::run_mof2desc_and_select`, `select_beam` | no |
 | property estimate | sklearn RF | `rf_model.onnx` (via `skl2onnx`) | **yes** |
 
-Rule of thumb: **neural networks cross the boundary as ONNX graphs; control flow and bookkeeping are re-implemented.** Graphs are checked numerically at export (`scripts/export_onnx.py`, `max |diff| ≤ 1e-2`; for the decoder it is ~10⁻⁶). The re-implemented parts are where bugs hide, so that is where the tests are.
+Rule of thumb: **neural networks cross the boundary as ONNX graphs; control flow and bookkeeping are re-implemented.** Neural-network graphs are checked numerically at export (`scripts/export_onnx.py`, `max |diff| ≤ 1e-2`; for the decoder it is ~10⁻⁶); for the RF graph the difference from scikit-learn is only printed. The re-implemented parts are where bugs hide, so that is where the tests are.
 
-Two export details. The decoder wrapper re-implements multi-head attention with plain matrix products (`_mha_forward`) so the exported graph has no fused kernels whose semantics differ between runtimes. And the decoder is exported **without a KV cache**: each step re-runs the whole prefix, `O(T²)` work per sequence. Adding cached keys/values as extra ONNX inputs/outputs is the obvious next speed-up.
+Two export details. The decoder wrapper re-implements multi-head attention with plain matrix products (`_mha_forward`) so the exported graph has no fused kernels whose semantics differ between runtimes. And the decoder is exported **without a KV cache**: each step re-runs the whole prefix, so step `t` costs `O(t)` projections plus `O(t²)` attention, i.e. `O(T²)` to `O(T³)` for a whole sequence of length `T`; with cached keys/values step `t` costs `O(t)`. Adding cached keys/values as extra ONNX inputs/outputs is the obvious next speed-up.
 
 ## 7.2 The bugs, and how each was caught
 
@@ -37,7 +37,7 @@ The first port worked and was fast, but it diverged from Python in ways that a q
 
 | Bug | Symptom | How it was found |
 | --- | --- | --- |
-| `max_len = 64` | beams truncated mid-linker → invalid | library statistics (median SELFIES 44 tokens, max 298); 7 of 40 golden library MOFs exceed 64 tokens |
+| `max_len = 64` | beams truncated mid-linker → invalid | library statistics (organic blocks: median 44 SELFIES tokens, max 298; linkers alone: median 36, max 92); 7 of 40 golden library MOFs exceed 64 tokens |
 | GNMT α = 0.6 always on; length counted SOS | different beam ranking from Python | reading `run_desc2mof`; the parity test's `gnmt_strong_k5` run fails if SOS is counted in the length (a constant +1) |
 | scaler `eps` dropped, `std≈0 → 1` | different Desc2MOF inputs on 27 columns | `std_all.csv` has 27 exact zeros (Chapter 2) |
 | SELFIES not mapped back to names | raw SELFIES as `filename` | the grammar golden test compares names with Python |
@@ -74,10 +74,26 @@ EGMOF_PARITY_DIR=/tmp/egmof-parity cargo test --release                 # unit +
 cargo run --release -- generate --models-dir /tmp/egmof-parity --num-samples 4 --steps 5 --max-len 48
 ```
 
-With the real checkpoints (`scripts/download_task_ckpt.py` + `scripts/export_onnx.py`), the same `generate` command produces real MOFs. Re-measuring the benchmark table with the new defaults is left as an exercise, and it is a genuinely useful one.
+With the real checkpoints:
+
+```bash
+pip install skl2onnx                      # otherwise the RF export is skipped and there is no pred_value
+python scripts/download_task_ckpt.py      # H2 uptake checkpoints from Zenodo
+python scripts/export_onnx.py             # writes egmof-rs/models/
+cd egmof-rs && cargo run --release -- generate --models-dir models --target 25.0
+```
+
+Keep the defaults (`--max-len 512`, DDIM with 50 steps). Do **not** reuse `--max-len 48 --steps 5` from the smoke run: 21 of the 40 golden library MOFs need more than 48 tokens. Re-measuring the benchmark table with the new defaults is left as an exercise, and it is a genuinely useful one.
 
 ## Exercises
 
 1. Add a KV cache to the decoder export: which ONNX inputs and outputs are needed per layer? How does the per-step cost change?
 2. Write a Rust test showing that `validate_batch` returns the same verdicts as a sequential loop. Why is this guaranteed by construction?
 3. The DDIM sampler is deterministic given the initial noise. Design an experiment that measures how far DDIM-50 samples drift from DDPM-1000 samples in descriptor space (hint: Chapter 6's 1-D EMD per descriptor, weighted by feature importance).
+
+<details><summary>Hints</summary>
+
+1. Per decoder layer: the self-attention keys and values of the positions already generated (`past_key`, `past_value`, shape `[rows, heads, t, head_dim]`) as inputs and the same with `t + 1` positions as outputs. The cross-attention keys and values of the encoder memory do not change between steps, so compute them once. A step then processes one new position: `O(1)` projections and `O(t)` attention instead of `O(t)` and `O(t²)`. Keep the `[PAD]` key mask over the cached positions, and remember that beams are reordered after every step, so the cache must be gathered with the same beam indices.
+2. `check` and `decode_token2mof` are pure functions of `(seq, &meta)`: no shared mutable state, so the order of evaluation cannot matter, and rayon's indexed `par_iter().map().unzip()` writes each result at its input's position. The test: compare `validate_batch(&seqs, &meta)` with `seqs.iter().map(...)` on the golden sequences.
+3. Fix the target and draw `N` initial noises; run DDIM-50 and DDPM-1000 from the same noises; for each of the 183 descriptors compute the 1-D EMD between the two sets of `N` values (in the scaled space) and take the importance-weighted mean. Compare it with the same number for two DDPM-1000 runs with different seeds: that is the noise floor, and DDIM only "drifts" by what exceeds it.
+</details>

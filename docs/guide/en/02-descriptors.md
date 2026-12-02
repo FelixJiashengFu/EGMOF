@@ -32,6 +32,8 @@ P_d(S, p) = Σ_{i∈S} Σ_{j}  p_i · p_j      · δ(d_ij, d)
 D_d(S, p) = Σ_{i∈S} Σ_{j} (p_i − p_j)    · δ(d_ij, d)
 ```
 
+(For MOFs, molSimplify divides the `mc` sums by the number of metal atoms and averages the other scopes over linkers or SBUs. That is why `mc-I-0-all` is exactly 1 for every MOF, see §2.4.)
+
 ### Worked example
 
 Take the fragment Zn–O–C with Pauling electronegativities χ(Zn) = 1.65, χ(O) = 3.44, χ(C) = 2.55, and start scope S = {Zn}:
@@ -57,13 +59,13 @@ print([round(x, 2) for x in P], [round(x, 2) for x in D])
 
 ## 2.2 The 176 RACs in EGMOF
 
-The column names follow `{scope}-{property}-{depth}-all`, e.g. `mc-chi-1-all`, `D_lc-Z-2-all`:
+The column names follow `{scope}-{property}-{depth}-all`, e.g. `mc-chi-1-all`, `D_lc-Z-2-all`, except the 20 linker columns `f-lig-{property}-{depth}` (e.g. `f-lig-chi-0`), which have no `-all` suffix:
 
 | Scope prefix | Meaning | Product / difference | Properties | Depths | Count |
 | --- | --- | --- | --- | --- | --- |
-| `f-*-all` | whole unit cell | P | χ, Z, I, T, S | 0–3 | 20 |
+| `f-*-all` | whole metal SBU (full-scope RACs on each SBU graph, averaged over SBUs; molSimplify's `f-sbu-*`) | P | χ, Z, I, T, S | 0–3 | 20 |
 | `mc`, `D_mc` | metal centres | P + D | χ, Z, I, T, S | 0–3 | 40 |
-| `f-lig-*` | whole linker | P | χ, Z, I, T, S | 0–3 | 20 |
+| `f-lig-*` | whole linker (averaged over linkers; molSimplify's `f-link-*`) | P | χ, Z, I, T, S | 0–3 | 20 |
 | `lc`, `D_lc` | linker atoms that bind the metal | P + D | χ, Z, I, T, S, α | 0–3 | 48 |
 | `func`, `D_func` | functional groups | P + D | χ, Z, I, T, S, α | 0–3 | 48 |
 
@@ -71,7 +73,7 @@ Properties: χ electronegativity, Z nuclear charge, I identity (`p = 1`, so `P_d
 
 ## 2.3 The 7 pore descriptors (Zeo++)
 
-Zeo++ (Willems *et al.*, *Microporous Mesoporous Mater.* **149**, 134 (2012)) rolls a spherical probe of radius 1.2 Å through the framework:
+Zeo++ (Willems *et al.*, *Microporous Mesoporous Mater.* **149**, 134 (2012)) computes `sa` and `vf` by Monte-Carlo sampling with a spherical probe of radius 1.2 Å (`-sa` / `-vol 1.2 1.2 N`), reads `cv` and `density` from the cell, and gets `di`, `df` and `dif` from the Voronoi network of the pore space (`-res`, no probe):
 
 | Column | Meaning | Why a chemist cares |
 | --- | --- | --- |
@@ -83,7 +85,7 @@ Zeo++ (Willems *et al.*, *Microporous Mesoporous Mater.* **149**, 134 (2012)) ro
 | `df` | largest free sphere (Å) | biggest molecule that can *diffuse through* |
 | `dif` | largest included sphere along the free path (Å) | cavity size along that path |
 
-For H₂ at 77 K, high `vf` and `sa` with cavities of a few Å are favourable, which is exactly what Fig. 5 of the paper shows the diffusion model learning to shift.
+For volumetric H₂ uptake (g/L) at 77 K and 5 bar, Fig. 5c of the paper shows that `vf` and `sa` are the descriptors the diffusion model shifts most (Region 1: high feature importance and high EMD). Fig. 5a shows the direction, which surprises many readers: the generated void fraction *falls* as the target rises (median ≈ 0.73 at 10 g/L, ≈ 0.49 at 20 g/L, ≈ 0.28 at 30 g/L). Volumetric capacity counts molecules per litre of crystal, so the model moves towards denser frameworks with small pores rather than the emptiest ones.
 
 > 📖 **Textbook link.** Pore-size and surface-area concepts: Rouquerol, Rouquerol, Sing, Llewellyn & Maurin, *Adsorption by Powders and Porous Solids* (Academic Press, 2nd ed. 2014), the chapters on surface area and pore size.
 
@@ -95,7 +97,7 @@ Descriptors live on wildly different scales (`cv` ~ 10⁴ Å³, `vf` ∈ [0, 1])
 x_scaled = (x − mean) / (std + eps),     eps = 1e-6
 ```
 
-Look at `src/egmof/desc2mof/data/std_all.csv` and you will find **27 descriptor columns whose std is exactly 0**: all the depth-0 difference RACs (`D_*-*-0-all`, which are zero by definition, see §2.1), all identity difference RACs (`D_*-I-*`, since `1 − 1 = 0`), and `mc-I-0-all`. For these columns the formula becomes `(x − mean) / 1e-6`: any deviation of 10⁻⁶ turns into a z-score of 1. Two consequences:
+Look at `src/egmof/desc2mof/data/std_all.csv` and you will find **27 descriptor columns whose std is exactly 0**: all the depth-0 difference RACs (`D_*-*-0-all`, which are zero by definition, see §2.1), all identity difference RACs (`D_*-I-*`, since `1 − 1 = 0`), and `mc-I-0-all` (≡ 1 because of the averaging noted in §2.1). For these columns the formula becomes `(x − mean) / 1e-6`: any deviation of 10⁻⁶ turns into a z-score of 1. Two consequences:
 
 * `eps` is not decoration. Without it these columns would be `0/0 = NaN`.
 * Any re-implementation must use *the same* formula. The original Rust engine replaced `std ≈ 0` by 1 and dropped `eps`, so on these 27 columns it fed Desc2MOF different numbers from Python. Chapter 7 shows the fix, and `egmof-rs/src/metadata.rs` now documents, line by line, which Python scaler each formula mirrors. (Python's own scalers are not even symmetric: `desc2mof.dataset.Scaler.decode` multiplies by `std` *without* `eps`, while `prop2desc.utils.Scaler.decode` uses `std + eps`.)

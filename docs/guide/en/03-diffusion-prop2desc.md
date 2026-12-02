@@ -62,7 +62,7 @@ Start from `x_T ~ N(0, I)`; for `t = T … 1`:
 x_{t−1} = ( x_t − (1−α_t)/sqrt(1−ᾱ_t) · ε_θ(x_t, t, c) ) / sqrt(α_t)  +  σ_t z,   σ_t² = β̃_t    (5)
 ```
 
-*Code:* `Prop2Desc.sample` (Python) and `diffusion.rs`, `SamplerKind::Ddpm` (Rust). Note `σ_1 = 0` because `ᾱ_0 = 1`, so the last step adds no noise. 1,000 network calls per batch: this is the dominant cost in the Python timing table.
+*Code:* `Prop2Desc.sample` (Python) and `diffusion.rs`, `SamplerKind::Ddpm` (Rust). Note `σ_1 = 0` because `ᾱ_0 = 1`, so the last step adds no noise. 1,000 network calls per batch: in the Python row of the `egmof-rs` README benchmark this takes 12.3 s of 25.4 s, about half the run and on a par with Desc2MOF beam search (12.7 s).
 
 ## 3.4 Conditioning: the property is a second channel
 

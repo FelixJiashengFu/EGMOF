@@ -124,7 +124,7 @@ where $\delta(\cdot, \cdot)$ is the Kronecker delta and $p$ spans electronegativ
 
 | Chemical Scope ($\mathcal{S}$) | Prefix in `feature_name.txt` | Variants | Atomic Properties ($p$) | Depths ($d$) | Dims |
 | :--- | :--- | :--- | :--- | :---: | :---: |
-| **Full Unit Cell** | `f-{prop}-{d}-all` | Product ($P_d$) | $\chi, Z, I, T, S$ (5) | `0, 1, 2, 3` (4) | **20** |
+| **Full Metal SBU** (each SBU, averaged; molSimplify `f-sbu-*`) | `f-{prop}-{d}-all` | Product ($P_d$) | $\chi, Z, I, T, S$ (5) | `0, 1, 2, 3` (4) | **20** |
 | **Metal Center** | `mc-*`, `D_mc-*` | Product + Difference ($P_d, D_d$) | $\chi, Z, I, T, S$ (5) | `0, 1, 2, 3` (4) | **40** |
 | **Full Ligand** | `f-lig-{prop}-{d}` | Product ($P_d$) | $\chi, Z, I, T, S$ (5) | `0, 1, 2, 3` (4) | **20** |
 | **Linker Connecting Region** | `lc-*`, `D_lc-*` | Product + Difference ($P_d, D_d$) | $\chi, Z, I, T, S, \alpha$ (6) | `0, 1, 2, 3` (4) | **48** |

@@ -70,12 +70,12 @@ expected_cns = node_cns + [2] * edge_count        # 例如 pcu -> [6, 2]
 Desc2MOF 不直接写名字，而是写 **token**（`src/egmof/desc2mof/dataset.py` 的 `bb2tkn`）：
 
 ```text
-[SOS]  pcu  [CN_6] N123 [SEP]  [CN_2] E10 [SEP]  [EOS]
-        │    └─ 节点槽位 ──┘    └─ 边槽位 ──┘
+[SOS]  pcu  [CN_6] N123 [SEP]  [CN_2] [H] [C] [=C] … [#CH0] [Lr] [SEP]  [EOS]
+        │    └─ 节点槽位 ──┘    └──── 边槽位：E10 写成 48 个 SELFIES token ────┘
        拓扑
 ```
 
-每个构筑块前面是它的 CN token，后面用 `[SEP]` 收尾。如果构筑块**不在** PORMAKE 库里，就用 SELFIES 字符串（第 4 章）逐原子写出来，接到框架上的原子用假原子 `[Lr]`（铹，真实配体里永远不会出现）标记。所以 SELFIES 配体的“CN”就是其中 `[Lr]` 的个数。库里的有机连接体也存成了 SELFIES（`bb2selfies.pkl`），而且很长：中位数 **44 个 SELFIES token**，最长 **298 个**。记住这个数，它解释了我们在 Rust 引擎里修掉的一个真实 bug（第 7 章）。
+每个构筑块前面是它的 CN token，后面用 `[SEP]` 收尾。只有 534 个金属节点（`metal_node.txt`，`N123` 就是其中之一）和 20 个含金属的边（`metal_edge.txt`，比如 `E0`）是单个 token。所有有机构筑块都用 SELFIES 字符串（第 4 章）逐原子写出来：`bb2selfies.pkl` 里的 156 个库内边和 92 个有机库内节点（`E10` 也在其中），以及模型新发明的任何配体。接到框架上的原子用假原子 `[Lr]`（铹，真实配体里永远不会出现）标记，所以 SELFIES 构筑块的“CN”就是其中 `[Lr]` 的个数。这些字符串很长：`bb2selfies.pkl` 全部 248 条的中位数是 **44 个 SELFIES token**，最长的（有机节点 `N704`）有 **298 个**；只看 156 个有机连接体，中位数 **36**、最长 92。记住这些数，它们解释了我们在 Rust 引擎里修掉的一个真实 bug（第 7 章）。
 
 ## 1.5 有效性规则：手算一遍
 
@@ -90,9 +90,9 @@ Desc2MOF 不直接写名字，而是写 **token**（`src/egmof/desc2mof/dataset.
 
 | 候选 | 结论 | 原因 |
 | --- | --- | --- |
-| `pcu [CN_6] N123 [SEP] [CN_2] E10 [SEP]` | ✅ 有效 | `N123` 的 CN 是 6，`E10` 的 CN 是 2 |
+| `pcu [CN_6] N123 [SEP] [CN_2] E0 [SEP]` | ✅ 有效 | `N123` 的 CN 是 6，`E0` 的 CN 是 2 |
 | `pcu [CN_6] N123 [SEP]` | ❌ | 只有 1 个片段，需要 2 个 |
-| `pcu [CN_6] E10 [SEP] [CN_2] N123 [SEP]` | ❌ | 0 号槽位要 CN 6，`E10` 是 2（顺序有意义：先节点后边） |
+| `pcu [CN_6] E0 [SEP] [CN_2] N123 [SEP]` | ❌ | 0 号槽位要 CN 6，`E0` 是 2（顺序有意义：先节点后边） |
 | `pcu [CN_6] N123 [SEP] [CN_2] [C][=C][Lr] [SEP]` | ❌ | SELFIES 边只有 1 个 `[Lr]`，需要 2 个 |
 
 用 Rust 命令行可以复现这些判定，它打印的失败原因与 Python 的 `log_list` 一字不差：
@@ -105,7 +105,7 @@ egmof-rs validate --models-dir models --input my_tokens.json
 
 * **有效性几乎白送**：直接生成三维结构要学会键长、键角和周期性；生成名字只需满足上面的 CN 规则，几何交给 PORMAKE。
 * **词表小**：1,885 个 token 描述 10⁵–10⁶ 个 MOF。
-* **局限**：只有能写成*一个拓扑 + PORMAKE 式构筑块*的 MOF 才存在于这个世界里；穿插、缺陷、无序、柔性框架都看不见。通过 `is_valid` 的配方在组装时仍可能几何失败（`egmof.py` 里 PORMAKE 的 RMSD 与晶胞尺寸过滤能拦下一部分）。
+* **局限**：只有能写成*一个拓扑 + PORMAKE 式构筑块*的 MOF 才存在于这个世界里；穿插、缺陷、无序、柔性框架都看不见。通过 `is_valid` 的配方在组装时仍可能几何失败（`builder/build_MOFs.py` 和 `egmof.py` 里的原子数上限、无金属（`COF`）检查和 4.5 Å 最短晶胞边长能拦下一部分）。
 
 ## 习题
 

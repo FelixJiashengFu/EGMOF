@@ -70,12 +70,12 @@ The MOF is then simply named `topology+node(s)+edge(s)`, e.g. **`pcu+N123+E10`**
 Desc2MOF does not write the name directly; it writes **tokens** (`bb2tkn` in `src/egmof/desc2mof/dataset.py`):
 
 ```text
-[SOS]  pcu  [CN_6] N123 [SEP]  [CN_2] E10 [SEP]  [EOS]
-        │    └── node slot ──┘   └── edge slot ──┘
+[SOS]  pcu  [CN_6] N123 [SEP]  [CN_2] [H] [C] [=C] … [#CH0] [Lr] [SEP]  [EOS]
+        │    └── node slot ──┘   └─── edge slot: E10 as 48 SELFIES tokens ───┘
      topology
 ```
 
-Each building block is preceded by its CN token and closed by `[SEP]`. If a building block is **not** in the PORMAKE library, it is spelled out as a SELFIES string (Chapter 4) in which the atoms that attach to the framework are marked with the dummy atom `[Lr]` (lawrencium, chosen because it never appears in real linkers). So the "CN" of a SELFIES linker is the number of `[Lr]` it contains. Library linkers are stored as SELFIES too (`bb2selfies.pkl`), and they are long: the median library linker is **44 SELFIES tokens** and the longest is **298**. Keep that number in mind; it explains a real bug we fixed in the Rust engine (Chapter 7).
+Each building block is preceded by its CN token and closed by `[SEP]`. Only the 534 metal nodes (`metal_node.txt`, `N123` among them) and the 20 metal-containing edges (`metal_edge.txt`, e.g. `E0`) are single tokens. Every organic building block is spelled out as a SELFIES string (Chapter 4): the 156 library edges and 92 organic library nodes stored in `bb2selfies.pkl` (`E10` included), and any new linker the model invents. The atoms that attach to the framework are marked with the dummy atom `[Lr]` (lawrencium, chosen because it never appears in real linkers), so the "CN" of a SELFIES block is the number of `[Lr]` it contains. These strings are long: over all 248 entries of `bb2selfies.pkl` the median is **44 SELFIES tokens** and the longest (the organic node `N704`) has **298**; the 156 organic linkers alone have a median of **36** and a maximum of 92. Keep those numbers in mind; they explain a real bug we fixed in the Rust engine (Chapter 7).
 
 ## 1.5 The validity rule, worked by hand
 
@@ -90,9 +90,9 @@ Each building block is preceded by its CN token and closed by `[SEP]`. If a buil
 
 | Candidate | Verdict | Why |
 | --- | --- | --- |
-| `pcu [CN_6] N123 [SEP] [CN_2] E10 [SEP]` | ✅ valid | `N123` has CN 6, `E10` has CN 2 |
+| `pcu [CN_6] N123 [SEP] [CN_2] E0 [SEP]` | ✅ valid | `N123` has CN 6, `E0` has CN 2 |
 | `pcu [CN_6] N123 [SEP]` | ❌ | 1 segment, expected 2 |
-| `pcu [CN_6] E10 [SEP] [CN_2] N123 [SEP]` | ❌ | slot 0 needs CN 6, `E10` has CN 2 (order matters: nodes first, then edges) |
+| `pcu [CN_6] E0 [SEP] [CN_2] N123 [SEP]` | ❌ | slot 0 needs CN 6, `E0` has CN 2 (order matters: nodes first, then edges) |
 | `pcu [CN_6] N123 [SEP] [CN_2] [C][=C][Lr] [SEP]` | ❌ | SELFIES edge has one `[Lr]`, the slot needs 2 |
 
 You can reproduce the verdicts with the Rust CLI, which prints the same failure reasons as Python's `log_list`:
@@ -105,7 +105,7 @@ egmof-rs validate --models-dir models --input my_tokens.json
 
 * **Validity for free.** A 3-D generator must learn bond lengths, angles and periodicity. A name generator only has to satisfy the CN rule above; PORMAKE does the geometry.
 * **Small vocabulary.** 1,885 tokens describe ~10⁵–10⁶ MOFs.
-* **Limits.** Only MOFs expressible as *one topology + PORMAKE-style blocks* exist in this world; interpenetration, defects, disorder and flexible frameworks are invisible. A recipe that passes `is_valid` can still fail geometrically when assembled (PORMAKE's RMSD and cell-size filters in `egmof.py` catch some of these).
+* **Limits.** Only MOFs expressible as *one topology + PORMAKE-style blocks* exist in this world; interpenetration, defects, disorder and flexible frameworks are invisible. A recipe that passes `is_valid` can still fail geometrically when assembled (the atom-count limit, the metal-free (`COF`) check and the 4.5 Å minimum cell length in `builder/build_MOFs.py` and `egmof.py` catch some of these).
 
 ## Exercises
 

@@ -27,6 +27,9 @@ import onnxruntime as ort
 import torch
 import torch.nn as nn
 
+# Work from a plain checkout too (no `pip install -e .` needed).
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+
 if "egmof.descriptors.get_all_descriptors" not in sys.modules:
     _stub = types.ModuleType("egmof.descriptors.get_all_descriptors")
     _stub.get_all_descriptors = None

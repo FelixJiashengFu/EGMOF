@@ -65,8 +65,8 @@ enum Commands {
         /// Sampling temperature for Desc2MOF beam search
         #[arg(long, default_value_t = 1.0)]
         temperature: f32,
-        /// Maximum number of generated tokens (Python default 512; two 126-token SELFIES
-        /// linkers plus topology, nodes, CN and SEP tokens need well over 64)
+        /// Maximum number of generated tokens (Python default 512; the longest library
+        /// SELFIES block alone has 298 tokens, and 7 of 40 golden library MOFs exceed 64)
         #[arg(long, default_value_t = 512)]
         max_len: usize,
         /// GNMT length-penalty exponent for ranking beams; 0 = off (Python default).

@@ -32,6 +32,8 @@ P_d(S, p) = Σ_{i∈S} Σ_{j}  p_i · p_j      · δ(d_ij, d)
 D_d(S, p) = Σ_{i∈S} Σ_{j} (p_i − p_j)    · δ(d_ij, d)
 ```
 
+（对 MOF，molSimplify 会把 `mc` 的求和除以金属原子数，其他范围则在配体或 SBU 上取平均。所以 `mc-I-0-all` 对每个 MOF 都恰好是 1，见 §2.4。）
+
 ### 手算例子
 
 取片段 Zn–O–C，鲍林电负性 χ(Zn) = 1.65、χ(O) = 3.44、χ(C) = 2.55，起始范围 S = {Zn}：
@@ -57,13 +59,13 @@ print([round(x, 2) for x in P], [round(x, 2) for x in D])
 
 ## 2.2 EGMOF 里的 176 个 RAC
 
-列名格式为 `{范围}-{性质}-{深度}-all`，例如 `mc-chi-1-all`、`D_lc-Z-2-all`：
+列名格式为 `{范围}-{性质}-{深度}-all`，例如 `mc-chi-1-all`、`D_lc-Z-2-all`；只有 20 个配体列是 `f-lig-{性质}-{深度}`（如 `f-lig-chi-0`），没有 `-all` 后缀：
 
 | 范围前缀 | 含义 | 乘积 / 差值 | 性质 | 深度 | 个数 |
 | --- | --- | --- | --- | --- | --- |
-| `f-*-all` | 整个晶胞 | P | χ, Z, I, T, S | 0–3 | 20 |
+| `f-*-all` | 整个金属 SBU（在每个 SBU 图上算全范围 RAC，再对 SBU 取平均；即 molSimplify 的 `f-sbu-*`） | P | χ, Z, I, T, S | 0–3 | 20 |
 | `mc`, `D_mc` | 金属中心 | P + D | χ, Z, I, T, S | 0–3 | 40 |
-| `f-lig-*` | 整个配体 | P | χ, Z, I, T, S | 0–3 | 20 |
+| `f-lig-*` | 整个配体（对配体取平均；即 molSimplify 的 `f-link-*`） | P | χ, Z, I, T, S | 0–3 | 20 |
 | `lc`, `D_lc` | 与金属成键的配体原子 | P + D | χ, Z, I, T, S, α | 0–3 | 48 |
 | `func`, `D_func` | 官能团 | P + D | χ, Z, I, T, S, α | 0–3 | 48 |
 
@@ -71,7 +73,7 @@ print([round(x, 2) for x in P], [round(x, 2) for x in D])
 
 ## 2.3 7 个孔道描述符（Zeo++）
 
-Zeo++（Willems 等，*Microporous Mesoporous Mater.* **149**, 134 (2012)）用半径 1.2 Å 的球形探针在骨架里“滚”一遍：
+Zeo++（Willems 等，*Microporous Mesoporous Mater.* **149**, 134 (2012)）用半径 1.2 Å 的球形探针做蒙特卡洛采样，算出 `sa` 和 `vf`（`-sa` / `-vol 1.2 1.2 N`）；`cv` 和 `density` 直接由晶胞得到；`di`、`df`、`dif` 来自孔道空间的 Voronoi 网络（`-res`，不用探针）：
 
 | 列 | 含义 | 化学家为什么关心 |
 | --- | --- | --- |
@@ -83,7 +85,7 @@ Zeo++（Willems 等，*Microporous Mesoporous Mater.* **149**, 134 (2012)）用�
 | `df` | 最大自由球直径（Å） | 能*穿过*孔道扩散的最大分子 |
 | `dif` | 沿自由路径的最大内含球（Å） | 这条路径上的空腔尺寸 |
 
-77 K 下的 H₂ 吸附偏好高 `vf`、高 `sa`、几埃大小的空腔，论文 Fig. 5 正好显示扩散模型学会了移动这些量。
+对 77 K、5 bar 下的体积 H₂ 吸附量（g/L），论文 Fig. 5c 显示 `vf` 和 `sa` 是扩散模型移动得最多的描述符（Region 1：特征重要性高、EMD 也高）。Fig. 5a 给出了方向，而且和很多人的直觉相反：目标值越高，生成的空隙率越*低*（中位数 10 g/L 时约 0.73，20 g/L 约 0.49，30 g/L 约 0.28）。体积吸附量数的是每升晶体里的分子数，所以模型走向更致密、孔更小的骨架，而不是最空的那些。
 
 > 📖 **教材对应**：孔径与比表面积的概念见 Rouquerol、Rouquerol、Sing、Llewellyn、Maurin《Adsorption by Powders and Porous Solids》（Academic Press, 第 2 版 2014）中讲比表面积和孔径的章节。
 
@@ -95,7 +97,7 @@ Zeo++（Willems 等，*Microporous Mesoporous Mater.* **149**, 134 (2012)）用�
 x_scaled = (x − mean) / (std + eps),     eps = 1e-6
 ```
 
-打开 `src/egmof/desc2mof/data/std_all.csv` 会发现有 **27 列描述符的标准差恰好为 0**：全部深度 0 的差值 RAC（`D_*-*-0-all`，按定义为零，见 §2.1）、全部恒等性质的差值 RAC（`D_*-I-*`，因为 `1 − 1 = 0`），以及 `mc-I-0-all`。对这些列，公式变成 `(x − mean) / 1e-6`：偏离 10⁻⁶ 就变成 1 个 z 分数。由此：
+打开 `src/egmof/desc2mof/data/std_all.csv` 会发现有 **27 列描述符的标准差恰好为 0**：全部深度 0 的差值 RAC（`D_*-*-0-all`，按定义为零，见 §2.1）、全部恒等性质的差值 RAC（`D_*-I-*`，因为 `1 − 1 = 0`），以及 `mc-I-0-all`（因为 §2.1 提到的平均，它恒等于 1）。对这些列，公式变成 `(x − mean) / 1e-6`：偏离 10⁻⁶ 就变成 1 个 z 分数。由此：
 
 * `eps` 不是装饰。没有它这些列就是 `0/0 = NaN`。
 * 任何重写都必须用*同一个*公式。最初的 Rust 引擎把 `std ≈ 0` 换成 1，又丢掉了 `eps`，于是在这 27 列上送给 Desc2MOF 的数和 Python 不同。修复见第 7 章；`egmof-rs/src/metadata.rs` 现在逐行注明每个公式对应 Python 的哪个 scaler。（Python 自己的 scaler 也不对称：`desc2mof.dataset.Scaler.decode` 乘的是不带 `eps` 的 `std`，而 `prop2desc.utils.Scaler.decode` 乘的是 `std + eps`。）

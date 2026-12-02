@@ -27,9 +27,9 @@
 | WMSE 与选束 | `generate.run_mof2desc_and_select` | `wmse::run_mof2desc_and_select`、`select_beam` | 否 |
 | 性质估计 | sklearn 随机森林 | `rf_model.onnx`（经 `skl2onnx`） | **是** |
 
-经验法则：**神经网络以 ONNX 图的形式跨过边界；控制流和簿记逻辑重新实现。** 导出时会对图做数值检查（`scripts/export_onnx.py`，`max |diff| ≤ 1e-2`；解码器实际约 10⁻⁶）。重新实现的部分才是 bug 藏身之处，所以测试都放在那里。
+经验法则：**神经网络以 ONNX 图的形式跨过边界；控制流和簿记逻辑重新实现。** 导出时会对神经网络图做数值检查（`scripts/export_onnx.py`，`max |diff| ≤ 1e-2`；解码器实际约 10⁻⁶）；RF 图与 scikit-learn 的差值只打印、不设阈值。重新实现的部分才是 bug 藏身之处，所以测试都放在那里。
 
-两个导出细节。解码器包装层用普通矩阵乘法重写了多头注意力（`_mha_forward`），这样导出的图里没有在不同运行时语义可能不同的融合算子。另外解码器导出时**没有 KV 缓存**：每一步都把整个前缀重算一遍，每条序列的工作量是 `O(T²)`。把缓存的 key/value 作为额外的 ONNX 输入输出，是下一个显而易见的提速点。
+两个导出细节。解码器包装层用普通矩阵乘法重写了多头注意力（`_mha_forward`），这样导出的图里没有在不同运行时语义可能不同的融合算子。另外解码器导出时**没有 KV 缓存**：每一步都把整个前缀重算一遍，第 `t` 步要做 `O(t)` 次投影加 `O(t²)` 的注意力，整条长度为 `T` 的序列就是 `O(T²)` 到 `O(T³)`；缓存 key/value 后第 `t` 步只要 `O(t)`。把缓存的 key/value 作为额外的 ONNX 输入输出，是下一个显而易见的提速点。
 
 ## 7.2 那些 bug，以及各自是怎么抓到的
 
@@ -37,7 +37,7 @@
 
 | Bug | 症状 | 怎么发现的 |
 | --- | --- | --- |
-| `max_len = 64` | 束在配体中间被截断 → 无效 | 构筑块库统计（SELFIES 中位数 44 个 token，最长 298）；40 个金标准库 MOF 里有 7 个超过 64 个 token |
+| `max_len = 64` | 束在配体中间被截断 → 无效 | 构筑块库统计（有机构筑块 SELFIES 中位数 44 个 token、最长 298；只看连接体：中位数 36、最长 92）；40 个金标准库 MOF 里有 7 个超过 64 个 token |
 | GNMT α = 0.6 始终开启；长度把 SOS 也算进去 | 束的排名与 Python 不同 | 读 `run_desc2mof`；如果把 SOS 计入长度（整体加 1），对拍测试的 `gnmt_strong_k5` 会失败 |
 | scaler 丢了 `eps`，还把 `std≈0` 换成 1 | 27 列上送给 Desc2MOF 的输入不同 | `std_all.csv` 有 27 个精确的 0（第 2 章） |
 | SELFIES 没有映射回名字 | `filename` 里是原始 SELFIES | 语法金标准测试会和 Python 比较名字 |
@@ -74,10 +74,26 @@ EGMOF_PARITY_DIR=/tmp/egmof-parity cargo test --release                 # 单元
 cargo run --release -- generate --models-dir /tmp/egmof-parity --num-samples 4 --steps 5 --max-len 48
 ```
 
-换成真实权重（`scripts/download_task_ckpt.py` + `scripts/export_onnx.py`）后，同样的 `generate` 命令就会生成真实的 MOF。用新的默认参数重新测一遍基准表留作习题，而且是一道真正有用的习题。
+换成真实权重：
+
+```bash
+pip install skl2onnx                      # 不装的话 RF 导出会被跳过，也就没有 pred_value
+python scripts/download_task_ckpt.py      # 从 Zenodo 下载 H2 吸附任务的权重
+python scripts/export_onnx.py             # 写入 egmof-rs/models/
+cd egmof-rs && cargo run --release -- generate --models-dir models --target 25.0
+```
+
+请保留默认参数（`--max-len 512`，DDIM 50 步）。**不要**照搬冒烟测试里的 `--max-len 48 --steps 5`：40 个金标准库 MOF 里有 21 个超过 48 个 token。用新的默认参数重新测一遍基准表留作习题，而且是一道真正有用的习题。
 
 ## 习题
 
 1. 给解码器导出加上 KV 缓存：每层需要哪些 ONNX 输入和输出？每一步的开销怎么变？
 2. 写一个 Rust 测试，证明 `validate_batch` 的判定与顺序循环相同。为什么这一点由构造本身就能保证？
 3. 给定初始噪声，DDIM 采样器是确定性的。设计一个实验，测量 DDIM-50 的样本在描述符空间里偏离 DDPM-1000 的样本有多远。（提示：第 6 章的一维 EMD，逐个描述符计算，再按特征重要性加权。）
+
+<details><summary>提示</summary>
+
+1. 每个解码器层：把已生成位置的自注意力 key 和 value（`past_key`、`past_value`，形状 `[rows, heads, t, head_dim]`）作为输入，输出多一个位置（`t + 1`）的同样张量。编码器记忆的交叉注意力 key/value 在各步之间不变，算一次即可。这样每一步只处理一个新位置：投影 `O(1)`、注意力 `O(t)`，而不是 `O(t)` 和 `O(t²)`。缓存的位置仍要套上 `[PAD]` 键掩码；另外每一步之后束会重新排序，缓存也必须按同样的束下标重排。
+2. `check` 和 `decode_token2mof` 都是 `(seq, &meta)` 的纯函数，没有共享的可变状态，所以计算顺序无关紧要；rayon 的有序 `par_iter().map().unzip()` 会把每个结果写在对应输入的位置上。测试写法：在金标准序列上比较 `validate_batch(&seqs, &meta)` 与 `seqs.iter().map(...)` 的结果。
+3. 固定目标值，抽 `N` 个初始噪声；从同样的噪声出发分别跑 DDIM-50 和 DDPM-1000；对 183 个描述符逐个计算两组 `N` 个值（在标准化空间里）的一维 EMD，再按重要性加权平均。再拿两次不同随机种子的 DDPM-1000 算同一个数作对照：那是噪声本底，DDIM 真正的“漂移”只是超出本底的部分。
+</details>

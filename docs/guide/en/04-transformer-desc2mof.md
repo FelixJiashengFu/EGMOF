@@ -39,24 +39,24 @@ EGMOF's SELFIES alphabet has 30 symbols (`selfies.txt`), including `[Lr]` for co
 
 At inference the decoder generates left to right. Greedy decoding keeps the single best token each step; **beam search** keeps the `k` best partial sequences ranked by total log-probability. EGMOF uses `k = topk = 5` and later lets MOF2Desc choose among the 5 finished beams (Chapter 5).
 
-**Toy example**, vocabulary {A, B, EOS}, `k = 2`. Log-probabilities given by the model:
+**Toy example**, vocabulary {A, B, EOS}, `k = 2`. Log-probabilities given by the model (each row is a distribution: its probabilities sum to 1 up to rounding):
 
 | step | prefix | log p(A) | log p(B) | log p(EOS) |
 | --- | --- | --- | --- | --- |
-| 1 | `SOS` | −0.4 | −1.2 | −2.3 |
-| 2 | `SOS A` | −1.6 | −0.9 | −0.7 |
-| 2 | `SOS B` | −2.0 | −2.5 | −0.2 |
+| 1 | `SOS` | −0.4 | −1.2 | −3.5 |
+| 2 | `SOS A` | −2.3 | −0.9 | −0.7 |
+| 2 | `SOS B` | −2.3 | −2.6 | −0.2 |
 | 3 | `SOS A B` | −2.2 | −1.9 | −0.3 |
 
 * Step 1 keeps `A` (−0.4) and `B` (−1.2).
-* Step 2 candidates: `A·EOS` −1.1, `A·B` −1.3, `B·EOS` −1.4, `A·A` −2.0, … Keep `A·EOS` (finished) and `A·B`.
+* Step 2 candidates: `A·EOS` −1.1, `A·B` −1.3, `B·EOS` −1.4, `A·A` −2.7, … Keep `A·EOS` (finished) and `A·B`.
 * Step 3: `A·EOS` is **frozen**: it keeps score −1.1 and is not extended (EOS locking). `A·B` extends to `A·B·EOS` −1.6. Keep both; all beams have ended, stop.
 
 Final ranking with raw scores: `A·EOS` (−1.1) > `A·B·EOS` (−1.6).
 
-**Length penalty.** Raw log-probabilities favour short sequences (every token costs probability). GNMT (Wu *et al.*, 2016) divides by `lp(L) = ((5 + L)/6)^α`, where `L` counts generated tokens including EOS. With α = 0.6: `A·EOS` → −1.1 / 1.097 = −1.003; `A·B·EOS` → −1.6 / 1.188 = −1.346. Same order here, but in long MOF sequences (a single SELFIES linker is ~44 tokens) the penalty can change which beams survive.
+**Length penalty.** Raw log-probabilities favour short sequences (every token costs probability). GNMT (Wu *et al.*, 2016) divides by `lp(L) = ((5 + L)/6)^α`, where `L` counts generated tokens including EOS. With α = 0.6: `A·EOS` → −1.1 / 1.097 = −1.003; `A·B·EOS` → −1.6 / 1.188 = −1.346. Same order here, but in long MOF sequences (a typical library linker is ~36 SELFIES tokens) the penalty can change which beams survive.
 
-**What EGMOF actually uses.** `Decoder.generate_beam` *supports* the GNMT penalty (`use_gnmt_length_penalty=True`), but `run_desc2mof` calls it with the default **`False`**, `temperature = 1`, and `max_token_len = 512`. The first version of `egmof-rs` hard-coded α = 0.6 and a maximum of 64 tokens; this guide's companion PR restored Python's defaults (`--length-penalty 0`, `--max-len 512`) and proves equality with a token-for-token test (Chapter 7).
+**What EGMOF actually uses.** `Decoder.generate_beam` *supports* the GNMT penalty (`use_gnmt_length_penalty=True`), but `run_desc2mof` calls it with the default **`False`**, `temperature = 1`, and `max_token_len = 512`. The first version of `egmof-rs` hard-coded α = 0.6 and defaulted to a maximum of 64 tokens (`--max-len 64`); this guide's companion PR restored Python's defaults (`--length-penalty 0`, `--max-len 512`) and proves equality with a token-for-token test (Chapter 7).
 
 **Temperature.** The search ranks by `log_softmax(logits / T)`. `T > 1` flattens the distribution (more diverse beams), `T < 1` sharpens it. With beam search (unlike sampling) `T` only changes how scores add up across steps, so its effect is milder than you might expect.
 
@@ -71,12 +71,12 @@ Final ranking with raw scores: `A·EOS` (−1.1) > `A·B·EOS` (−1.6).
 
 1. Redo the toy example with `k = 1` (greedy). Which sequence do you get?
 2. With α = 2, what are the penalised scores of `A·EOS` and `A·B·EOS`? Does the order change?
-3. Why is `max_len = 64` too small for EGMOF? (Hint: Chapter 1, median linker length; the topology token, two median organic linkers (each with its CN and SEP) and EOS already need `1 + 2·(1 + 44 + 1) + 1` tokens, before any metal node.)
+3. Why is `max_len = 64` too small for EGMOF? (Hint: Chapter 1, median linker length; the topology token, two median organic linkers (each with its CN and SEP) and EOS already need `1 + 2·(1 + 36 + 1) + 1 = 78` tokens, before any node.)
 4. *(Code)* In `egmof-rs/src/beam.rs`, find where frozen beams are handled and where `lens[b] + 1` implements "EOS counts, SOS does not".
 
 <details><summary>Answers</summary>
 
 1. `A` then `EOS` (−0.7 beats −0.9): `A·EOS`.
 2. `lp(2) = (7/6)² = 1.361` → −0.808; `lp(3) = (8/6)² = 1.778` → −0.900. Order unchanged, gap narrower.
-3. 94 tokens before any node segment; the old cap truncated such sequences, producing invalid beams.
+3. 78 tokens before any node segment; the old cap truncated such sequences, producing invalid beams.
 </details>

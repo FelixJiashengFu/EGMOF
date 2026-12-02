@@ -62,7 +62,7 @@ L = E_{x_0, t, ε} || ε − ε_θ( sqrt(ᾱ_t) x_0 + sqrt(1−ᾱ_t) ε, t, c )
 x_{t−1} = ( x_t − (1−α_t)/sqrt(1−ᾱ_t) · ε_θ(x_t, t, c) ) / sqrt(α_t)  +  σ_t z,   σ_t² = β̃_t    (5)
 ```
 
-*代码*：Python 的 `Prop2Desc.sample`，Rust 的 `diffusion.rs` 中 `SamplerKind::Ddpm`。注意 `ᾱ_0 = 1` 使得 `σ_1 = 0`，最后一步不加噪声。每批要调用网络 1,000 次，这是 Python 计时表里最大的开销。
+*代码*：Python 的 `Prop2Desc.sample`，Rust 的 `diffusion.rs` 中 `SamplerKind::Ddpm`。注意 `ᾱ_0 = 1` 使得 `σ_1 = 0`，最后一步不加噪声。每批要调用网络 1,000 次：在 `egmof-rs` README 基准表的 Python 一行里，它占 25.4 s 中的 12.3 s，约为一半，与 Desc2MOF 束搜索（12.7 s）相当。
 
 ## 3.4 条件注入：性质就是第二个通道
 

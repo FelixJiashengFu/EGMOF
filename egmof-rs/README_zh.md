@@ -61,7 +61,7 @@ cargo build --release
 
 | 项目 | 之前 | 现在 | 影响 |
 | --- | --- | --- | --- |
-| `--max-len` 默认值 | 64 | 512 | 库内配体 SELFIES 中位数 44 个 token、最长 298 个；金标准 40 个库内 MOF 里有 7 个超过 64，会被截断成无效束 |
+| `--max-len` 默认值 | 64 | 512 | 库内有机构筑块很长：248 个的 SELFIES 中位数 44 个 token（只看连接体：中位数 36、最长 92；有机节点 N704 有 298 个）；金标准 40 个库内 MOF 里有 7 个超过 64，会被截断成无效束 |
 | 长度惩罚 | 恒为 α = 0.6，长度把 SOS 也算进去 | 默认关闭，长度不含 SOS | Python 的 `run_desc2mof` 调 `generate_beam` 时没开惩罚 |
 | scaler 的 `eps` | 丢掉了，`std≈0` 时改成除以 1 | 与 Python 逐处一致：`(x − mean)/(std + 1e-6)` | 有 27 列描述符标准差恰为 0，这些列送进 Desc2MOF 的数完全不同 |
 | MOF 名称 | 库内配体直接打印 SELFIES | 经 `selfies2bb` 还原为 `pcu+N101+E1` | 40 个金标准库内 MOF 里 36 个含 SELFIES 配体 |

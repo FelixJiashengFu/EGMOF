@@ -103,7 +103,7 @@ The golden files are produced **by the original Python functions**, not by a re-
 
 | Area | Before | Now | Why it matters |
 | --- | --- | --- | --- |
-| `--max-len` default | 64 | 512 | The median library linker is 44 SELFIES tokens and the longest 298; 7 of the 40 golden library MOFs need more than 64 tokens and were cut off, which shows up as invalid beams |
+| `--max-len` default | 64 | 512 | Library organic blocks are long: median 44 SELFIES tokens over all 248 (linkers alone: median 36, max 92; the organic node N704: 298); 7 of the 40 golden library MOFs need more than 64 tokens and were cut off, which shows up as invalid beams |
 | Length penalty | always α = 0.6, length counted SOS | off by default (`--length-penalty`), length excludes SOS like Python | Python's `run_desc2mof` calls `generate_beam` without the penalty |
 | Scaler `eps` | dropped; `std ≈ 0` replaced by 1 | `(x − mean)/(std + 1e-6)` exactly where Python uses it | 27 descriptor columns have std = 0, so the inputs to Desc2MOF differed on those columns |
 | MOF names | raw SELFIES printed for library linkers | mapped back through `selfies2bb` (`pcu+N101+E1`) | 36 of 40 golden library MOFs contain a SELFIES linker |

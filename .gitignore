@@ -6,7 +6,11 @@ __pycache__/
 EGMOF_old/
 logs/
 test*
+!tests/
+!tests/*.py
 *.ckpt
+*.ckpt.bak
+.DS_Store
 xtb-dist
 
 # C extensions

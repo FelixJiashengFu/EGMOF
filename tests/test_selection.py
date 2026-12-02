@@ -7,7 +7,8 @@ import types
 import numpy as np
 import torch
 
-from egmof.desc2mof import EOS_TOKEN, MOF_ENCODE_DICT as E
+from egmof.desc2mof import EOS_TOKEN
+from egmof.desc2mof import MOF_ENCODE_DICT as E
 from egmof.desc2mof.dataset import bb2tkn
 from egmof.generate import cal_wmse, run_mof2desc_and_select
 

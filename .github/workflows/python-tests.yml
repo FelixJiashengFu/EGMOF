@@ -42,7 +42,7 @@ jobs:
           python -m pip install --upgrade pip
           pip install torch --index-url https://download.pytorch.org/whl/cpu
           pip install lightning transformers "pandas<3" scikit-learn selfies omegaconf einops \
-                      pyyaml tqdm requests "numpy<2" pytest
+                      pyyaml tqdm requests "numpy<2" pytest rdkit
 
       - name: pytest
         run: python -m pytest -q tests

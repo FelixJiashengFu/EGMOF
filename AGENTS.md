@@ -158,7 +158,6 @@ src/egmof/
 ├── train.py              # train_desc2mof, train_mof2desc, dataloader creators
 ├── utils.py              # create_scaler, load_config, load_feature_names
 ├── generate.py           # run_desc2mof, run_mof2desc_and_select, cal_wmse
-├── egmof_backup.py       # Original implementation (reference)
 ├── data/                 # LightningDataModule + datasets
 ├── descriptors/          # RAC + Zeo++ calculator, tests
 ├── desc2mof/            # Descriptor → MOF model (Transformer)

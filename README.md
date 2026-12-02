@@ -316,7 +316,7 @@ $$L_{comb} = \frac{1}{B} \sum_{i=1}^B \sum_{t=1}^T \sum_{v \notin V_{i,t}} p_{i,
 
 | 解码方法 | 调用位置 | 核心机制 | 长度与终止控制 |
 | :--- | :--- | :--- | :--- |
-| **`generate_beam`**（默认推理） | `run_desc2mof()` 默认调用 | 标准全序列集束搜索（默认 `beam_width=5`, `temperature=1.0`），结合预计算浮点上三角因果掩码与非 `PAD` 末位提取 logits | **EOS 锁定**（一旦某束以 `EOS` 结尾，强制其余词元概率为 $-\infty$、仅允许 `EOS` 且停止长度递增）+ 可选 **GNMT 长度惩罚** $\text{lp}(L) = \left(\frac{5+L}{6}\right)^{0.6}$（`length_penalty_alpha=0.6`） |
+| **`generate_beam`**（默认推理） | `run_desc2mof()` 默认调用 | 标准全序列集束搜索（默认 `beam_width=5`, `temperature=1.0`），结合预计算浮点上三角因果掩码与 `PAD` 键屏蔽，在下标（非 `PAD` token 个数 − 1）处提取 logits | **EOS 锁定**（一旦某束以 `EOS` 结尾，强制其余词元概率为 $-\infty$、仅允许 `EOS` 且停止长度递增）+ 可选 **GNMT 长度惩罚** $\text{lp}(L) = \left(\frac{5+L}{6}\right)^{0.6}$（`length_penalty_alpha=0.6`） |
 | **`generate_beam_session_greedy`**（结构分段式解码） | `desc2mof/model.py` 可选方法（未在 `run_desc2mof` 中启用） | 先对首 Token 拓扑执行 `beam_expand`，再在最多 `max_blocks=4` 个构筑单元段中依次对 `[CN_k]` 与首内容词元做束扩展，随后在需要生成多词元 SELFIES 的束上调用 `greedy_until_sep()` 贪心解码直至 `[SEP]`/`[EOS]`/`[PAD]` | 通过 `last_valid_token()` 跨变长 `PAD` 动态定位最右侧真实 Token 索引与位置编号，段结束后再补一步预测 `[EOS]` |
 
 #### `is_valid` 四步形式化校验规则（[`src/egmof/desc2mof/utils.py`](src/egmof/desc2mof/utils.py)）
@@ -825,7 +825,7 @@ EGMOF/
 ├── docs/
 │   ├── figures/                           # 论文全部 7 张高分辨率配图（Fig. 1–7, 240 DPI PNG）
 │   └── guide/                             # 学习指南：zh/ 与 en/ 各 7 章 + TEXTBOOKS.md 教材对应总表
-├── tests/                                 # pytest：扩散公式、语法校验金标准、WMSE 选束
+├── tests/                                 # pytest：扩散公式、语法校验金标准、WMSE 选束、Zeo++ sa 解析
 ├── scripts/
 │   ├── download_task_ckpt.py              # 下载 H2 吸附（18463）任务的全部权重：Desc2MOF、MOF2Desc、Prop2Desc 与 RF
 │   └── export_onnx.py                     # 导出 ONNX 图 + metadata.json，供 egmof-rs 使用

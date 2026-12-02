@@ -676,7 +676,7 @@ EGMOF/
 ├── docs/
 │   ├── figures/                # Paper figures (fig1..fig7)
 │   └── guide/                  # Study guide: zh/ and en/ (7 chapters each) + TEXTBOOKS.md
-├── tests/                      # pytest: diffusion formulas, grammar golden file, WMSE selection
+├── tests/                      # pytest: diffusion formulas, grammar golden file, WMSE selection, Zeo++ sa parsing
 ├── scripts/
 │   ├── download_task_ckpt.py   # Download all H2-uptake (18463) checkpoints: Desc2MOF, MOF2Desc, Prop2Desc, RF
 │   └── export_onnx.py          # Export ONNX graphs + metadata.json for egmof-rs

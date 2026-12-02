@@ -44,7 +44,8 @@ pub struct BeamConfig {
 pub trait StepModel {
     /// `rows[i]` is the flat beam index (`sample * beam_width + k`) of prefix `i`;
     /// `tgt` holds the prefixes row-major as `[rows.len(), cur_len]`.
-    /// Returns last-position logits, row-major `[rows.len(), vocab]`.
+    /// Returns, for each row, the logits at index (number of non-`[PAD]` tokens − 1), as
+    /// Python's `next_logits` does; row-major `[rows.len(), vocab]`.
     fn next_logits(&mut self, rows: &[usize], tgt: &[i64], cur_len: usize) -> Result<Vec<f32>>;
 }
 

@@ -9,7 +9,7 @@
 - **零 Python 运行时**：一个编译好的二进制，读取导出的 ONNX 图和 `metadata.json`。
 - **DDPM 与快速 DDIM 采样**：1,000 步 DDPM 祖先采样（更新公式与 `Prop2Desc.sample` 相同），以及在恰好 `--steps` 个均匀时间步上的确定性 DDIM。
 - **与 Python 一致的束搜索**：每批只跑一次编码器，解码器只喂还没结束的束；EOS 锁定；GNMT 长度惩罚可选（`--length-penalty`，默认关闭，与 Python 相同）。
-- **并行语法检查**：`rayon` 加速的 `is_valid`，失败原因字符串与 Python 相同（`egmof-rs validate` 可直接打印；唯一例外是配体片段里混入非 SELFIES token，Python 报的是 SELFIES 错误：通常是解码器报错，若该 token 紧跟在分支或成环符号之后，则是往返检查失败），并标记“库外新配体”。
+- **并行语法检查**：`rayon` 加速的 `is_valid`，失败原因字符串与 Python 相同（`egmof-rs validate` 可直接打印；唯一例外是配体片段里混入非 SELFIES token，Python 报的是 SELFIES 错误：通常是解码器报错；解码器碰巧接受该 token 时（例如它充当分支或成环符号的长度索引，或位于配体开头），失败的是往返检查），并标记“库外新配体”。
 - **硬件加速**：Windows 上可用 **DirectML GPU**（`--device dml` / `--device auto`），失败自动回落 CPU；macOS 与 Linux 编译期关闭 DirectML。
 - **工作台集成**：可作为 `zao-workbench` 的子进程后端，输出 CSV 仍是 `filename,wmse,pred_value` 三列。
 

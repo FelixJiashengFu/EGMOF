@@ -10,6 +10,10 @@
 
 EGMOF is a PyTorch Lightning-based hybrid Diffusion–Transformer framework for the inverse design of Metal-Organic Frameworks (MOFs). Instead of learning a direct, data-hungry mapping from target properties to 3D crystal coordinates, EGMOF bridges property space and structural space through a universal **183-dimensional physicochemical and geometric descriptor vector**, enabling rapid task adaptation with as few as **1,000 labeled MOFs**.
 
+> 📚 **Study guide**: [`docs/guide/`](docs/guide/README.md) walks through EGMOF in 7 bilingual chapters (chemistry, machine learning, engineering), maps every concept to a specific textbook chapter ([textbook map](docs/guide/TEXTBOOKS.md)), and includes derivations, worked examples and exercises. This README says *what*; the guide says *why* and *how to check it*.
+>
+> 🦀 **Rust inference engine**: [`egmof-rs/`](egmof-rs/README.md) exports the three networks to ONNX, re-implements sampling, beam search, grammar validation and selection in Rust, and checks them token for token against golden files produced by the original Python code ([Chapter 7](docs/guide/en/07-rust-engine.md)).
+
 > Forked from [`Yeonghun1675/EGMOF`](https://github.com/Yeonghun1675/EGMOF) · Paper: *EGMOF: Efficient Generation of Metal-Organic Frameworks Using a Hybrid Diffusion-Transformer Architecture* ([Nature Communications, 2026](https://doi.org/10.1038/s41467-026-79640-0) · [arXiv:2511.03122](https://arxiv.org/abs/2511.03122))
 
 ---
@@ -41,6 +45,7 @@ EGMOF is a PyTorch Lightning-based hybrid Diffusion–Transformer framework for 
   - [8.9 Data Format](#89-data-format)
   - [8.10 API Reference](#810-api-reference)
   - [8.11 Project Structure](#811-project-structure)
+- 📚 [Study guide: 7 chapters + textbook map](docs/guide/README.md) · 🦀 [egmof-rs README](egmof-rs/README.md)
 
 ---
 
@@ -668,7 +673,15 @@ EGMOF/
 │   ├── mof2desc_training_config.yaml
 │   ├── h2uptake/               # 5 H2 data-efficiency presets (1k–18.463k)
 │   └── various_dataset/        # 29 preset property configs (gas, transport, electronic)
-├── docs/figures/               # Paper figures (fig1..fig7)
+├── docs/
+│   ├── figures/                # Paper figures (fig1..fig7)
+│   └── guide/                  # Study guide: zh/ and en/ (7 chapters each) + TEXTBOOKS.md
+├── tests/                      # pytest: diffusion formulas, grammar golden file, WMSE selection
+├── scripts/
+│   ├── download_task_ckpt.py   # Download per-task Prop2Desc checkpoints
+│   └── export_onnx.py          # Export ONNX graphs + metadata.json for egmof-rs
+├── egmof-rs/                   # Rust ONNX engine (DDPM/DDIM, beam search, validation, selection) + parity tests
+├── .github/workflows/          # CI: egmof-rs build + parity, Python tests
 ├── pyproject.toml              # Package metadata & dependencies (Python >=3.12)
 └── src/egmof/
     ├── __init__.py             # Public exports: EGMOF & Zenodo download helpers

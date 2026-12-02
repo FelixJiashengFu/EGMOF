@@ -13,6 +13,10 @@
 
 **EGMOF** 是一个基于 PyTorch Lightning 的金属有机框架（Metal-Organic Frameworks, MOFs）条件逆向生成框架。它通过 **183 维物理化学/几何描述符中间表示** 将「性质到描述符生成（`Prop2Desc` 1D 条件扩散模型）」与「描述符到 MOF 构筑序列解码（`Desc2MOF` Seq2Seq Transformer）」解耦，并引入反向验证器（`MOF2Desc`）结合随机森林特征重要性进行加权均方误差（WMSE）引导筛选，最终利用 RDKit + xTB 与 PORMAKE 自动组装出可合成的 3D 周期性 MOF 晶体结构（`.cif`）。
 
+> 📚 **学习指南**：[`docs/guide/`](docs/guide/README.md) 用 7 章中英双语讲解，从化学、机器学习和工程三个角度一步步读懂 EGMOF。每个概念都对应到标准教材的具体章节（[教材对应总表](docs/guide/TEXTBOOKS.md)），并附推导、手算例子和习题。本 README 讲“是什么”，指南讲“为什么”和“怎么验证”。
+>
+> 🦀 **Rust 推理引擎**：[`egmof-rs/`](egmof-rs/README_zh.md) 把三个网络导出为 ONNX，用 Rust 重写采样、束搜索、语法校验和选束，并用原始 Python 代码生成的金标准逐 token 对拍（[第 7 章](docs/guide/zh/07-rust-engine.md)）。
+
 ---
 
 ## 目录
@@ -53,6 +57,7 @@
   - [7.6 38 个预置配置文件全景矩阵](#76-38-个预置配置文件全景矩阵)
   - [7.7 核心 API 参考（EGMOF 类与 generate 参数）](#77-核心-api-参考egmof-类与-generate-参数)
 - [8. 项目目录结构与模块职责导图](#8-项目目录结构与模块职责导图)
+- 📚 [学习指南：7 章讲解 + 教材对应](docs/guide/README.md) · 🦀 [egmof-rs 说明](egmof-rs/README_zh.md)
 
 ---
 
@@ -818,7 +823,14 @@ EGMOF/
 ├── pyproject.toml                         # 包定义、Python >=3.12 与依赖声明
 ├── LICENSE                                # MIT 开源协议
 ├── docs/
-│   └── figures/                           # 论文全部 7 张高分辨率配图（Fig. 1–7, 240 DPI PNG）
+│   ├── figures/                           # 论文全部 7 张高分辨率配图（Fig. 1–7, 240 DPI PNG）
+│   └── guide/                             # 学习指南：zh/ 与 en/ 各 7 章 + TEXTBOOKS.md 教材对应总表
+├── tests/                                 # pytest：扩散公式、语法校验金标准、WMSE 选束
+├── scripts/
+│   ├── download_task_ckpt.py              # 下载各任务的 Prop2Desc 权重
+│   └── export_onnx.py                     # 导出 ONNX 图 + metadata.json，供 egmof-rs 使用
+├── egmof-rs/                              # Rust ONNX 推理引擎（DDPM/DDIM、束搜索、校验、选束）与对拍测试
+├── .github/workflows/                     # CI：egmof-rs 构建 + 对拍，Python 测试
 ├── config/
 │   ├── prop2desc_model_config.yaml        # Prop2Desc 模型默认超参数
 │   ├── prop2desc_training_config.yaml     # Prop2Desc 训练入口配置

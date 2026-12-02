@@ -1,15 +1,17 @@
 # `egmof-rs`: Pure Rust ONNX Inference Engine for EGMOF
 
-`egmof-rs` is a standalone, zero-Python-runtime CLI inference engine for **EGMOF** powered by **ONNX Runtime (`ort`)** and **`rayon`**. It executes the complete property-to-MOF pipeline (`Prop2Desc` → `Desc2MOF` → `MOF2Desc` + `is_valid` + `WMSE` + optional `RandomForest`) natively in Rust.
+> 中文版: [README_zh.md](README_zh.md) · Tutorial chapter: [docs/guide/en/07-rust-engine.md](../docs/guide/en/07-rust-engine.md)
+
+`egmof-rs` is a standalone, zero-Python-runtime CLI inference engine for **EGMOF** powered by **ONNX Runtime (`ort`)** and **`rayon`**. It executes the complete property-to-MOF pipeline (`Prop2Desc` → `Desc2MOF` → `MOF2Desc` + `is_valid` + `WMSE` + optional `RandomForest`) natively in Rust, and is tested token-for-token against the original Python code.
 
 ## Features
 
 - **Zero Python Runtime**: Single compiled binary (`egmof-rs.exe` / `egmof-rs`) reading exported ONNX graphs and `metadata.json`.
-- **DDPM & Fast DDIM Samplers**: Supports exact 1,000-step DDPM sampling as well as fast 50-step DDIM sub-sampled denoising (`--sampler ddim --steps 50`).
-- **Native Rust Beam Search**: Runs `desc2mof_encoder.onnx` once per batch and iterates `desc2mof_decoder.onnx` with EOS locking and GNMT length penalty (`alpha=0.6`).
-- **Parallel Structural Validation**: `rayon`-accelerated `is_valid` checks against `topo_cn_dict`, `bb_cn_dict`, and `[Lr]` SELFIES stoichiometry.
-- **Hardware Acceleration**: Supports Windows **DirectML GPU** (`--device dml` / `--device auto`) with automatic CPU fallback (`--device cpu`). On macOS and Linux, DirectML is disabled at compile time and `--device auto` uses CPU (`--device dml` warns once and falls back to CPU).
-- **Workbench Integration**: Can be invoked as a standalone subprocess backend from `zao-workbench` (no Python runtime conflict, plus automated `[Lr]` linker extraction for ZAO 4D analysis).
+- **DDPM & Fast DDIM Samplers**: Exact 1,000-step DDPM ancestral sampling (same update as `Prop2Desc.sample`) and deterministic DDIM on exactly `--steps` evenly spaced timesteps (`--sampler ddim --steps 50`).
+- **Python-parity Beam Search**: Runs `desc2mof_encoder.onnx` once per batch and iterates `desc2mof_decoder.onnx` on the beams that are still alive, with EOS locking and an optional GNMT length penalty (`--length-penalty`, off by default as in Python).
+- **Parallel Grammar Check**: `rayon`-accelerated `is_valid` with the same failure reasons as Python (`egmof-rs validate` prints them; the one exception is a non-SELFIES token inside a linker, which Python reports as a SELFIES error: usually the decoder raises; where the decoder happens to accept the token, for example as the length index of a branch or ring symbol or as the first token of a linker, the round trip fails instead), plus detection of *novel* SELFIES linkers.
+- **Hardware Acceleration**: Windows **DirectML GPU** (`--device dml` / `--device auto`) with automatic CPU fallback (`--device cpu`). On macOS and Linux, DirectML is disabled at compile time and `--device auto` uses CPU (`--device dml` warns once and falls back to CPU).
+- **Workbench Integration**: Can be invoked as a subprocess backend from `zao-workbench` (the output CSV keeps its `filename,wmse,pred_value` schema).
 
 ---
 
@@ -19,10 +21,12 @@ Using the Python virtual environment in the repository root:
 
 ```bash
 # 1. Download H2 uptake (18463) checkpoints (~174 MB via Zenodo HTTP Range)
-.venv\Scripts\python.exe scripts\download_task_ckpt.py
+python scripts/download_task_ckpt.py
 
-# 2. Export ONNX models + metadata.json and verify numerical parity
-.venv\Scripts\python.exe scripts\export_onnx.py
+# 2. Export ONNX models + metadata.json. Every run re-exports and overwrites all files;
+#    the neural-network graphs are checked against PyTorch (max |diff| <= 1e-2), the RF difference is only printed
+python scripts/export_onnx.py
+# other tasks: python scripts/export_onnx.py --help  (checkpoint, config, RF, property name/unit, output dir)
 ```
 
 This generates `egmof-rs/models/`:
@@ -31,35 +35,94 @@ This generates `egmof-rs/models/`:
 - `desc2mof_decoder.onnx` (18.15 MB)
 - `mof2desc_encoder.onnx` (9.55 MB)
 - `rf_model.onnx` (63.98 MB, optional Random Forest property predictor)
-- `metadata.json` (64.8 KB: 1,885-token vocabulary, `topo_cn_dict`, `bb_cn_dict`, scalers, feature importances)
+- `metadata.json` (vocabulary, `topo_cn_dict`, `bb_cn_dict`, `selfies2bb`, scalers incl. `eps`, feature importances, property name/unit)
+
+Metadata written by older versions of the export script still loads: missing `eps` fields default to `1e-6`, and `selfies2bb` is rebuilt from `bb2selfies`. Two SELFIES strings are each shared by two building blocks (E12/E36 and E23/E24); inverting in sorted order keeps the later name (E36, E24), which is exactly what Python's `selfies2bb.pkl` holds.
 
 ---
 
-## 2. Build & Run
-
-CI ([`.github/workflows/egmof-rs.yml`](../.github/workflows/egmof-rs.yml)) runs `cargo build --release --locked`, `cargo test --release --locked` and a CLI smoke test on Windows (DirectML enabled), macOS and Linux (CPU only) whenever `egmof-rs/` changes.
+## 2. Build, Test & Run
 
 ```bash
 cd egmof-rs
-cargo test --release
+cargo test --release      # unit tests + grammar parity against the Python golden file
 cargo build --release
 
 # Fast 50-step DDIM conditional generation on GPU (DirectML)
-.\target\release\egmof-rs.exe generate `
-  --models-dir models `
-  --target 25.0 `
-  --num-samples 64 `
-  --sampler ddim `
-  --steps 50 `
-  --topk 5 `
-  --wmse-target 0.5 `
-  --device dml `
-  --output ..\output\rs_ddim50_dml.csv
+./target/release/egmof-rs generate --models-dir models --target 25.0 --num-samples 64 \
+    --sampler ddim --steps 50 --topk 5 --wmse-target 0.5 --device dml \
+    --output ../output/rs_ddim50_dml.csv
+
+./target/release/egmof-rs inspect  --models-dir models              # what is in metadata.json
+./target/release/egmof-rs validate --models-dir models --input t.json  # grammar check, no models
 ```
+
+`validate` reads sequences in egmof-rs beam format: a leading `[SOS]` (id 1) is dropped. Python's `generate_beam` output has it removed already, so prepend `1` to those sequences before checking them.
+
+| `generate` flag | Default | Meaning |
+| --- | --- | --- |
+| `--target` | 25.0 | property value to condition on |
+| `--num-samples` | 64 | descriptor samples; each yields at most one MOF (its best of `--topk` beams), so the CSV has at most this many rows: only samples whose pick is grammar-valid with WMSE < `--wmse-target` are written |
+| `--sampler`, `--steps` | `ddim`, 50 | `ddpm` always uses all `T` steps |
+| `--topk` | 5 | beam width |
+| `--temperature` | 1.0 | `log_softmax(logits / T)` in beam search |
+| `--max-len` | **512** | max generated tokens (Python default; ≤ 512) |
+| `--length-penalty` | **0.0** | GNMT exponent α; 0 = off (Python default) |
+| `--wmse-target` | 0.5 | selection threshold |
+| `--hit-window` | prop2desc `target_std` | half-width of the hit-rate window in the summary |
+| `--device` | `cpu` | `cpu`, `dml`, `auto` |
+| `--seed` | 42 | RNG seed for the diffusion noise |
+
+### Building where the ONNX Runtime CDN is unreachable
+
+`ort` downloads prebuilt binaries at build time. Behind a firewall, link against the library shipped in the `onnxruntime` Python wheel instead (Linux shown; on macOS use the `.dylib` and `DYLD_LIBRARY_PATH`):
+
+```bash
+pip install -U "onnxruntime>=1.31"   # Cargo.lock pins ort 2.0.0-rc.15, which requests ONNX Runtime C API 31
+CAPI=$(python -c "import onnxruntime, os; print(os.path.join(os.path.dirname(onnxruntime.__file__), 'capi'))")
+ln -sf "$CAPI"/libonnxruntime.so.1.* "$CAPI/libonnxruntime.so"; ln -sf "$CAPI"/libonnxruntime.so.1.* "$CAPI/libonnxruntime.so.1"
+export ORT_LIB_LOCATION=$CAPI ORT_PREFER_DYNAMIC_LINK=1 LD_LIBRARY_PATH=$CAPI   # keep these set for every cargo command
+cargo test --release && cargo build --release
+```
+
+The binary is linked dynamically, so `LD_LIBRARY_PATH=$CAPI` must also be set whenever you run `./target/release/egmof-rs`; without the variables a later `cargo build` tries the CDN again. `cargo test` starts ONNX Runtime only when `EGMOF_PARITY_DIR` is set, and `--help` / `inspect` never do, so check the setup with a short `generate` run: an ONNX Runtime older than 1.31 fails there with "The requested API version [31] is not available".
 
 ---
 
-## 3. Measured Benchmark (RTX 2080 8 GB, `num_samples=64`, `topk=5`, Target H₂ = `25.0 g/L`)
+## 3. How parity with Python is tested
+
+| Test | What it compares | Where |
+| --- | --- | --- |
+| Grammar | `validator::check` / `decode_token2mof` vs. Python `is_valid` / `decode_token2mof` on 433 sequences (40 MOFs assembled at random from the real topology and building-block library, 391 corruptions of them of 11 kinds, and 2 edge cases: empty and topology-only), including the exact failure-reason strings (except for a non-SELFIES token inside a linker, where only the verdict is compared) | `tests/grammar.rs`, `tests/data/grammar_golden.json` |
+| Beam search | `beam::generate_beam` through ONNX Runtime vs. PyTorch `Decoder.generate_beam` on a tiny random Desc2MOF: **155 beams in 8 configurations** (beam widths 1–5, temperature 1.0–1.7, GNMT α = 0 / 0.6 / 2.0, a run capped by `max_len`, and a decoder biased so that live beams emit `[PAD]`) must match token for token; ten planted bugs (length, memory, cache, `[PAD]` handling, …) each make it fail | `tests/parity.rs`, fixtures from `tests/parity/make_fixtures.py onnx` |
+| Smoke run | `inspect` + `generate` (DDIM and DDPM) on the same tiny exported models; checks only that every stage runs (random weights give no grammar-valid MOFs and the fixtures have no `rf_model.onnx`) | CI job `parity` |
+| Unit | schedules (incl. DDIM recovering `x0` from oracle noise), scaler `eps` placement (incl. the desc2mof encode/decode hops), GNMT formula, beam selection and the pass rule | `src/*.rs` |
+
+The golden files are produced **by the original Python functions**, not by a re-implementation. CI regenerates the grammar file and fails if it differs from the committed one.
+
+**One documented difference:** for a multi-token SELFIES segment Python also requires the round trip `selfies.encoder(selfies.decoder(s)) == s`. Rust does not ship a SELFIES implementation; instead it requires every token of the segment to be a SELFIES symbol and reports linkers that are not in the library as `novel` (summary line in `generate`, column in `validate`). All 248 library SELFIES pass Python's round trip, so a sequence that Rust accepts and Python rejects always contains a novel linker; the grammar test checks this on its 433 sequences.
+
+---
+
+## 4. Changes in this version (parity fixes)
+
+| Area | Before | Now | Why it matters |
+| --- | --- | --- | --- |
+| `--max-len` default | 64 | 512 | Library organic blocks are long: median 44 SELFIES tokens over all 248 (two-connected edges alone: median 36, max 92; the hexatopic organic node N704: 298); 7 of the 40 golden library MOFs need more than 64 tokens and were cut off, which shows up as invalid beams |
+| Length penalty | always α = 0.6, length counted SOS | off by default (`--length-penalty`), length excludes SOS like Python | Python's `run_desc2mof` calls `generate_beam` without the penalty |
+| Scaler `eps` | dropped; `std ≈ 0` replaced by 1 | `(x − mean)/(std + 1e-6)` exactly where Python uses it | 27 descriptor columns have std = 0, so the inputs to Desc2MOF differed on those columns |
+| MOF names | raw SELFIES printed for library linkers | mapped back through `selfies2bb` (`pcu+N101+E1`) | 36 of 40 golden library MOFs contain a SELFIES linker |
+| DDIM schedule | `steps + 1` network calls | exactly `steps`, from `T` to 1 | `--steps 50` now means 50 |
+| `[PAD]` emitted by a live beam | decoder output read at the last position; exported decoder did not mask `[PAD]` keys | read at index (number of non-`[PAD]` tokens − 1) and `[PAD]` keys masked, as in Python's `next_logits` (once a `[PAD]` sits inside the row, that index is not the rightmost non-`[PAD]` position) | rare with trained weights, but the beams diverged from Python after it. **Re-export the decoder** with the new `scripts/export_onnx.py` |
+| Beam search cost | decoder run on all beams, memory copied every step | only live beams, memory re-gathered only when that set changes | finished beams no longer cost decoder time |
+| Robustness | silent wrong results on bad input | checks for empty runs, `topk > vocab`, `max_len > 512`, non-standard scalers, mismatched metadata lengths | readable errors instead of panics |
+| CLI | `generate` | + `inspect`, `validate`, `--hit-window`; summary shows grammar-valid beams and novel linkers; property name/unit from metadata | |
+
+---
+
+## 5. Measured Benchmark (RTX 2080 8 GB, `num_samples=64`, `topk=5`, Target H₂ = `25.0 g/L`)
+
+> These numbers were measured **before** the parity fixes above: `--max-len 64`, GNMT α = 0.6 with SOS counted in the length, the old `std ≈ 0 → 1` scaler (no eps) and the old `steps + 1` DDIM schedule (51 network calls for `--steps 50`). Only the first two can be approximated with flags (`--max-len 64 --length-penalty 0.6`; the length now excludes SOS), so the current binary cannot reproduce these numbers. The lower Rust pass rate in the 'Valid & WMSE < 0.5' column (84–86 % vs. 97 %) is consistent with the 64-token cap; a re-measurement with the new defaults is still to be done.
 
 | Engine / Mode | `Prop2Desc` | `Desc2MOF` (`k=5`) | `MOF2Desc` + Valid + RF | **Total Gen Time** | Valid & WMSE < 0.5 | Predicted H₂ (`mean ± std`) | Hit Rate ($\pm 1\sigma = 7.49$ g/L) |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
@@ -67,4 +130,8 @@ cargo build --release
 | **Rust `egmof-rs` (DirectML GPU, DDPM-1000)** | 16.509 s | **6.072 s** | **0.049 s** | **22.629 s** | 54 / 64 (84.4%) | 24.42 ± 2.42 g/L | **100.0%** |
 | **Rust `egmof-rs` (DirectML GPU, DDIM-50)** | **1.253 s** | **6.108 s** | **0.048 s** | **7.410 s** | 55 / 64 (85.9%) | 24.32 ± 2.94 g/L | **96.4%** |
 
-*(Note: Python PyTorch at `batch_size=64` exceeded RTX 2080 8 GB VRAM during 512-step `generate_beam`, requiring `batch_size=16`; `egmof-rs` ran `num_samples=64` in a single batch and achieved **3.4× total speedup** with DDIM-50.)*
+*(Python PyTorch at `batch_size=64` exceeded RTX 2080 8 GB VRAM during 512-step `generate_beam`, requiring `batch_size=16`; `egmof-rs` ran `num_samples=64` in a single batch.)*
+
+## License
+
+MIT, same as the EGMOF repository (see [`../LICENSE`](../LICENSE), © 2026 Yeonghun Kang). The paper figures in `docs/figures` are CC BY 4.0 (Han, Kang *et al.*, *Nat. Commun.* 2026).

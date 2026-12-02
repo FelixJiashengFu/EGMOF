@@ -191,12 +191,10 @@ def cif_to_zeo(cif_path: str, zeopp_bin: str, work_dir: str) -> tuple[dict, dict
         with open(sa_out) as f:
             for line in f:
                 if "ASA_A^2:" in line:
-                    name = cif_stem
-                    sa[name] = {
-                        "sa": line.split("ASA_A^2:")[1].split()[0],
-                        "cv": line.split("Unitcell_volume:")[1].split()[0],
-                        "density": line.split("Density:")[1].split()[0],
-                    }
+                    # sa in m^2/cm^3 (per volume), the unit of the training data
+                    from egmof.descriptors.zeo_output import parse_sa_line
+
+                    sa[cif_stem] = parse_sa_line(line)
 
     pv = {}
     if os.path.exists(vol_out):

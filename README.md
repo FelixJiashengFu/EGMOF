@@ -13,6 +13,10 @@
 
 **EGMOF** 是一个基于 PyTorch Lightning 的金属有机框架（Metal-Organic Frameworks, MOFs）条件逆向生成框架。它通过 **183 维物理化学/几何描述符中间表示** 将「性质到描述符生成（`Prop2Desc` 1D 条件扩散模型）」与「描述符到 MOF 构筑序列解码（`Desc2MOF` Seq2Seq Transformer）」解耦，并引入反向验证器（`MOF2Desc`）结合随机森林特征重要性进行加权均方误差（WMSE）引导筛选，最终利用 RDKit + xTB 与 PORMAKE 自动组装出可合成的 3D 周期性 MOF 晶体结构（`.cif`）。
 
+> 📚 **学习指南**：[`docs/guide/`](docs/guide/README.md) 用 7 章中英双语讲解，从化学、机器学习和工程三个角度一步步读懂 EGMOF。每个概念都对应到标准教材的具体章节（[教材对应总表](docs/guide/TEXTBOOKS.md)），并附推导、手算例子和习题。本 README 讲“是什么”，指南讲“为什么”和“怎么验证”。
+>
+> 🦀 **Rust 推理引擎**：[`egmof-rs/`](egmof-rs/README_zh.md) 把三个网络导出为 ONNX，用 Rust 重写采样、束搜索、语法校验和选束，并用原始 Python 代码生成的金标准逐 token 对拍（[第 7 章](docs/guide/zh/07-rust-engine.md)）。
+
 ---
 
 ## 目录
@@ -53,6 +57,7 @@
   - [7.6 38 个预置配置文件全景矩阵](#76-38-个预置配置文件全景矩阵)
   - [7.7 核心 API 参考（EGMOF 类与 generate 参数）](#77-核心-api-参考egmof-类与-generate-参数)
 - [8. 项目目录结构与模块职责导图](#8-项目目录结构与模块职责导图)
+- 📚 [学习指南：7 章讲解 + 教材对应](docs/guide/README.md) · 🦀 [egmof-rs 说明](egmof-rs/README_zh.md)
 
 ---
 
@@ -173,7 +178,7 @@ $$D_{d}^{\text{scope}}(a) = \sum_{i \in S_{\text{start}}} \sum_{j \in S_{\text{s
 
 | 作用域 / 类别 | 特征前缀 | 计算类型 | 包含原子属性 | 深度 $d$ | 维数 |
 | :--- | :--- | :--- | :--- | :---: | :---: |
-| **全晶胞（Full Unit Cell）** | `f-*-all` | 乘积 RAC | $\chi, Z, I, T, S$（5 种） | $0, 1, 2, 3$ | $5 \times 4 = \mathbf{20}$ |
+| **整个金属 SBU（Full SBU；逐个 SBU 计算后取平均，即 molSimplify 的 `f-sbu-*`）** | `f-*-all` | 乘积 RAC | $\chi, Z, I, T, S$（5 种） | $0, 1, 2, 3$ | $5 \times 4 = \mathbf{20}$ |
 | **金属中心（Metal Center）** | `mc-*-all`、`D_mc-*-all` | 乘积 + 差分 D-RAC | $\chi, Z, I, T, S$（5 种） | $0, 1, 2, 3$ | $2 \times 5 \times 4 = \mathbf{40}$ |
 | **完整配体（Full Linker）** | `f-lig-*` | 乘积 RAC | $\chi, Z, I, T, S$（5 种） | $0, 1, 2, 3$ | $5 \times 4 = \mathbf{20}$ |
 | **配体连接区（Linker Connecting）** | `lc-*-all`、`D_lc-*-all` | 乘积 + 差分 D-RAC | $\chi, Z, I, T, S, \alpha$（6 种） | $0, 1, 2, 3$ | $2 \times 6 \times 4 = \mathbf{48}$ |
@@ -182,7 +187,7 @@ $$D_{d}^{\text{scope}}(a) = \sum_{i \in S_{\text{start}}} \sum_{j \in S_{\text{s
 | **合计** | — | — | — | — | **183** |
 
 7 维 **Zeo++** 几何描述符的精确物理定义如下：
-- `sa`（`ASA_A^2`）：可及比表面积；
+- `sa`（`ASA_m^2/cm^3`）：按体积计的可及比表面积（m²/cm³，与训练数据同单位；旧版代码曾误存每个晶胞的 `ASA_A^2`）；
 - `cv`（`Unitcell_volume`）：晶胞体积；
 - `density`（`Density`）：晶体骨架密度；
 - `vf`（`AV_Volume_fraction`）：可及孔隙体积分数（Void Fraction）；
@@ -311,7 +316,7 @@ $$L_{comb} = \frac{1}{B} \sum_{i=1}^B \sum_{t=1}^T \sum_{v \notin V_{i,t}} p_{i,
 
 | 解码方法 | 调用位置 | 核心机制 | 长度与终止控制 |
 | :--- | :--- | :--- | :--- |
-| **`generate_beam`**（默认推理） | `run_desc2mof()` 默认调用 | 标准全序列集束搜索（默认 `beam_width=5`, `temperature=1.0`），结合预计算浮点上三角因果掩码与非 `PAD` 末位提取 logits | **EOS 锁定**（一旦某束以 `EOS` 结尾，强制其余词元概率为 $-\infty$、仅允许 `EOS` 且停止长度递增）+ 可选 **GNMT 长度惩罚** $\text{lp}(L) = \left(\frac{5+L}{6}\right)^{0.6}$（`length_penalty_alpha=0.6`） |
+| **`generate_beam`**（默认推理） | `run_desc2mof()` 默认调用 | 标准全序列集束搜索（默认 `beam_width=5`, `temperature=1.0`），结合预计算浮点上三角因果掩码与 `PAD` 键屏蔽，在下标（非 `PAD` token 个数 − 1）处提取 logits | **EOS 锁定**（一旦某束以 `EOS` 结尾，强制其余词元概率为 $-\infty$、仅允许 `EOS` 且停止长度递增）+ 可选 **GNMT 长度惩罚** $\text{lp}(L) = \left(\frac{5+L}{6}\right)^{0.6}$（`length_penalty_alpha=0.6`） |
 | **`generate_beam_session_greedy`**（结构分段式解码） | `desc2mof/model.py` 可选方法（未在 `run_desc2mof` 中启用） | 先对首 Token 拓扑执行 `beam_expand`，再在最多 `max_blocks=4` 个构筑单元段中依次对 `[CN_k]` 与首内容词元做束扩展，随后在需要生成多词元 SELFIES 的束上调用 `greedy_until_sep()` 贪心解码直至 `[SEP]`/`[EOS]`/`[PAD]` | 通过 `last_valid_token()` 跨变长 `PAD` 动态定位最右侧真实 Token 索引与位置编号，段结束后再补一步预测 `[EOS]` |
 
 #### `is_valid` 四步形式化校验规则（[`src/egmof/desc2mof/utils.py`](src/egmof/desc2mof/utils.py)）
@@ -818,7 +823,14 @@ EGMOF/
 ├── pyproject.toml                         # 包定义、Python >=3.12 与依赖声明
 ├── LICENSE                                # MIT 开源协议
 ├── docs/
-│   └── figures/                           # 论文全部 7 张高分辨率配图（Fig. 1–7, 240 DPI PNG）
+│   ├── figures/                           # 论文全部 7 张高分辨率配图（Fig. 1–7, 240 DPI PNG）
+│   └── guide/                             # 学习指南：zh/ 与 en/ 各 7 章 + TEXTBOOKS.md 教材对应总表
+├── tests/                                 # pytest：扩散公式、语法校验金标准、WMSE 选束、Zeo++ sa 解析
+├── scripts/
+│   ├── download_task_ckpt.py              # 下载 H2 吸附（18463）任务的全部权重：Desc2MOF、MOF2Desc、Prop2Desc 与 RF
+│   └── export_onnx.py                     # 导出 ONNX 图 + metadata.json，供 egmof-rs 使用
+├── egmof-rs/                              # Rust ONNX 推理引擎（DDPM/DDIM、束搜索、校验、选束）与对拍测试
+├── .github/workflows/                     # CI：egmof-rs 构建 + 对拍，Python 测试
 ├── config/
 │   ├── prop2desc_model_config.yaml        # Prop2Desc 模型默认超参数
 │   ├── prop2desc_training_config.yaml     # Prop2Desc 训练入口配置

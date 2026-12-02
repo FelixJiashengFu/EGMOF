@@ -88,9 +88,10 @@ def is_valid(all_output, SEP_TOKEN_ID,
         seq = [token for token in res if token not in [EOS_TOKEN, PAD_TOKEN]]
         
         # Decoding name for logging (for debugging convenience)
+        # Unhashable tokens (e.g. numpy arrays) would make dict.get raise TypeError.
         try:
             seq_name = [MOF_DECODE_DICT.get(tkn, str(tkn)) for tkn in seq]
-        except:
+        except TypeError:
             seq_name = str(seq)
 
         if not seq:

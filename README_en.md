@@ -10,6 +10,10 @@
 
 EGMOF is a PyTorch Lightning-based hybrid Diffusion–Transformer framework for the inverse design of Metal-Organic Frameworks (MOFs). Instead of learning a direct, data-hungry mapping from target properties to 3D crystal coordinates, EGMOF bridges property space and structural space through a universal **183-dimensional physicochemical and geometric descriptor vector**, enabling rapid task adaptation with as few as **1,000 labeled MOFs**.
 
+> 📚 **Study guide**: [`docs/guide/`](docs/guide/README.md) walks through EGMOF in 7 bilingual chapters (chemistry, machine learning, engineering), maps every concept to a specific textbook chapter ([textbook map](docs/guide/TEXTBOOKS.md)), and includes derivations, worked examples and exercises. This README says *what*; the guide says *why* and *how to check it*.
+>
+> 🦀 **Rust inference engine**: [`egmof-rs/`](egmof-rs/README.md) exports the three networks to ONNX, re-implements sampling, beam search, grammar validation and selection in Rust, and checks them token for token against golden files produced by the original Python code ([Chapter 7](docs/guide/en/07-rust-engine.md)).
+
 > Forked from [`Yeonghun1675/EGMOF`](https://github.com/Yeonghun1675/EGMOF) · Paper: *EGMOF: Efficient Generation of Metal-Organic Frameworks Using a Hybrid Diffusion-Transformer Architecture* ([Nature Communications, 2026](https://doi.org/10.1038/s41467-026-79640-0) · [arXiv:2511.03122](https://arxiv.org/abs/2511.03122))
 
 ---
@@ -41,6 +45,7 @@ EGMOF is a PyTorch Lightning-based hybrid Diffusion–Transformer framework for 
   - [8.9 Data Format](#89-data-format)
   - [8.10 API Reference](#810-api-reference)
   - [8.11 Project Structure](#811-project-structure)
+- 📚 [Study guide: 7 chapters + textbook map](docs/guide/README.md) · 🦀 [egmof-rs README](egmof-rs/README.md)
 
 ---
 
@@ -119,7 +124,7 @@ where $\delta(\cdot, \cdot)$ is the Kronecker delta and $p$ spans electronegativ
 
 | Chemical Scope ($\mathcal{S}$) | Prefix in `feature_name.txt` | Variants | Atomic Properties ($p$) | Depths ($d$) | Dims |
 | :--- | :--- | :--- | :--- | :---: | :---: |
-| **Full Unit Cell** | `f-{prop}-{d}-all` | Product ($P_d$) | $\chi, Z, I, T, S$ (5) | `0, 1, 2, 3` (4) | **20** |
+| **Full Metal SBU** (each SBU, averaged; molSimplify `f-sbu-*`) | `f-{prop}-{d}-all` | Product ($P_d$) | $\chi, Z, I, T, S$ (5) | `0, 1, 2, 3` (4) | **20** |
 | **Metal Center** | `mc-*`, `D_mc-*` | Product + Difference ($P_d, D_d$) | $\chi, Z, I, T, S$ (5) | `0, 1, 2, 3` (4) | **40** |
 | **Full Ligand** | `f-lig-{prop}-{d}` | Product ($P_d$) | $\chi, Z, I, T, S$ (5) | `0, 1, 2, 3` (4) | **20** |
 | **Linker Connecting Region** | `lc-*`, `D_lc-*` | Product + Difference ($P_d, D_d$) | $\chi, Z, I, T, S, \alpha$ (6) | `0, 1, 2, 3` (4) | **48** |
@@ -133,7 +138,7 @@ Computed with a probe radius of **`1.2 Å`** (`-ha` high-accuracy mode) by [`src
 
 1. **Primitive Cell Standardization** (`cif_to_rac`): Loads the `.cif` via `pymatgen.io.cif.CifParser` and converts it to its primitive cell via `s.get_primitive_structure()` before invoking `molSimplify`'s `get_MOF_descriptors(..., 3, ...)`.
 2. **Zeo++ Pore Analysis** (`cif_to_zeo`): Executes three `network` commands (auto-downloading and compiling Zeo++ from GitHub if missing):
-   - `network -ha -sa 1.2 1.2 5000 <cif>` (5,000 MC samples) $\rightarrow$ `sa` (`ASA_A^2`, accessible surface area), `cv` (`Unitcell_volume`), `density` (`Density`).
+   - `network -ha -sa 1.2 1.2 5000 <cif>` (5,000 MC samples) $\rightarrow$ `sa` (`ASA_m^2/cm^3`, accessible surface area per volume, the unit of the training data; older code stored the per-cell `ASA_A^2` by mistake), `cv` (`Unitcell_volume`), `density` (`Density`).
    - `network -ha -vol 1.2 1.2 50000 <cif>` (50,000 MC samples) $\rightarrow$ `vf` (`AV_Volume_fraction`, void fraction).
    - `network -ha -res <cif>` $\rightarrow$ `di` (largest included sphere), `df` (largest free sphere), `dif` (largest included sphere along free path).
 3. **Column Normalization & Merge** (`_rename_rac_columns`): Maps `f-sbu-*` $\rightarrow$ `f-*-all`, `f-link-*` $\rightarrow$ `f-lig-*`, and appends `-all` to `(D_mc|D_lc|D_func|mc|lc|func)-*` before exporting the 183 columns + `filename`.
@@ -668,7 +673,15 @@ EGMOF/
 │   ├── mof2desc_training_config.yaml
 │   ├── h2uptake/               # 5 H2 data-efficiency presets (1k–18.463k)
 │   └── various_dataset/        # 29 preset property configs (gas, transport, electronic)
-├── docs/figures/               # Paper figures (fig1..fig7)
+├── docs/
+│   ├── figures/                # Paper figures (fig1..fig7)
+│   └── guide/                  # Study guide: zh/ and en/ (7 chapters each) + TEXTBOOKS.md
+├── tests/                      # pytest: diffusion formulas, grammar golden file, WMSE selection, Zeo++ sa parsing
+├── scripts/
+│   ├── download_task_ckpt.py   # Download all H2-uptake (18463) checkpoints: Desc2MOF, MOF2Desc, Prop2Desc, RF
+│   └── export_onnx.py          # Export ONNX graphs + metadata.json for egmof-rs
+├── egmof-rs/                   # Rust ONNX engine (DDPM/DDIM, beam search, validation, selection) + parity tests
+├── .github/workflows/          # CI: egmof-rs build + parity, Python tests
 ├── pyproject.toml              # Package metadata & dependencies (Python >=3.12)
 └── src/egmof/
     ├── __init__.py             # Public exports: EGMOF & Zenodo download helpers

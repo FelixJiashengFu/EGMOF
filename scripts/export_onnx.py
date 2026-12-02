@@ -114,9 +114,14 @@ class Desc2MOFDecoderWrapper(nn.Module):
         tgt_embed = self.pos_decoder(tgt_embed)
         t_len = target_input.size(1)
         tgt_mask = self.causal_mask[:t_len, :t_len]
+        # Same as `Decoder.generate_beam.next_logits`: [PAD] keys are masked out
+        # (tgt_key_padding_mask). Only matters if a live beam ever emits [PAD].
+        key_pad_f = torch.where(target_input == self.pad_token, float("-inf"), 0.0).to(tgt_embed.dtype)
         x = tgt_embed
         for layer in self.decoder.decoder.layers:
-            x = layer.norm1(x + _mha_forward(x, x, x, layer.self_attn, attn_mask=tgt_mask))
+            x = layer.norm1(
+                x + _mha_forward(x, x, x, layer.self_attn, attn_mask=tgt_mask, key_padding_mask_f=key_pad_f)
+            )
             x = layer.norm2(x + _mha_forward(x, memory, memory, layer.multihead_attn, attn_mask=None))
             ff = layer.linear2(layer.activation(layer.linear1(x)))
             x = layer.norm3(x + ff)

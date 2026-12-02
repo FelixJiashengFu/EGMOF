@@ -1,6 +1,6 @@
 //! Desc2MOF beam search.
 //!
-//! Python reference: `Desc2MOF.generate_beam` in `src/egmof/desc2mof/model.py`
+//! Python reference: `Decoder.generate_beam` in `src/egmof/desc2mof/model.py`
 //! (the path used by `EGMOF.generate` → `run_desc2mof`). The algorithm is the same:
 //!
 //! * every live beam proposes its continuations, scored by the running sum of
@@ -58,6 +58,7 @@ pub struct OnnxStepModel<'s> {
     hidden: usize,
     beam_width: usize,
     vocab: usize,
+    pad: i64,
     cached_rows: Vec<usize>,
     cached_memory: Vec<f32>,
 }
@@ -68,10 +69,10 @@ impl<'s> OnnxStepModel<'s> {
         decoder: &'s mut Session,
         desc_scaled: &[f32],
         num_samples: usize,
-        dim: usize,
         beam_width: usize,
-        vocab: usize,
+        meta: &Metadata,
     ) -> Result<Self> {
+        let (dim, vocab, pad) = (meta.desc_dim(), meta.vocab_size, meta.special_tokens.pad);
         let enc_in = TensorRef::from_array_view(([num_samples, dim, 1usize], desc_scaled))
             .map_err(|e| anyhow::anyhow!("{e}"))?;
         let enc_out = encoder
@@ -92,6 +93,7 @@ impl<'s> OnnxStepModel<'s> {
             hidden,
             beam_width,
             vocab,
+            pad,
             cached_rows: Vec::new(),
             cached_memory: Vec::new(),
         })
@@ -118,6 +120,7 @@ impl StepModel for OnnxStepModel<'_> {
             self.cached_memory.as_slice(),
         ))
         .map_err(|e| anyhow::anyhow!("{e}"))?;
+        let ids = tgt;
         let tgt =
             TensorRef::from_array_view(([n, cur_len], tgt)).map_err(|e| anyhow::anyhow!("{e}"))?;
         let out = self
@@ -134,10 +137,14 @@ impl StepModel for OnnxStepModel<'_> {
                 self.vocab
             );
         }
-        // [n, cur_len, vocab] → last position of each row.
+        // [n, cur_len, vocab] → one position per row. Like Python's `next_logits`, read the
+        // output at index (number of non-[PAD] tokens − 1). Without a [PAD] in the row this is
+        // the last position; the exported decoder also masks [PAD] keys, as Python does.
         let mut last = Vec::with_capacity(n * vocab);
         for i in 0..n {
-            let off = (i * cur_len + cur_len - 1) * vocab;
+            let row = &ids[i * cur_len..(i + 1) * cur_len];
+            let pos = row.iter().filter(|&&t| t != self.pad).count().max(1) - 1;
+            let off = (i * cur_len + pos) * vocab;
             last.extend_from_slice(&logits[off..off + vocab]);
         }
         Ok(last)
@@ -338,9 +345,8 @@ pub fn generate_beam(
         decoder_sess,
         desc_scaled,
         num_samples,
-        meta.desc_dim(),
         cfg.beam_width,
-        meta.vocab_size,
+        meta,
     )?;
     beam_search(&mut model, num_samples, cfg, meta)
 }

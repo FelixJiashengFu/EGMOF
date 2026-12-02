@@ -38,10 +38,11 @@
 | Bug | 症状 | 怎么发现的 |
 | --- | --- | --- |
 | `max_len = 64` | 束在配体中间被截断 → 无效 | 构筑块库统计（SELFIES 中位数 44 个 token，最长 298）；40 个金标准库 MOF 里有 7 个超过 64 个 token |
-| GNMT α = 0.6 始终开启；长度把 SOS 也算进去 | 束的排名与 Python 不同 | 读 `run_desc2mof`；对拍测试的 `gnmt_strong_k5` 在长度差 1 时会失败 |
+| GNMT α = 0.6 始终开启；长度把 SOS 也算进去 | 束的排名与 Python 不同 | 读 `run_desc2mof`；如果把 SOS 计入长度（整体加 1），对拍测试的 `gnmt_strong_k5` 会失败 |
 | scaler 丢了 `eps`，还把 `std≈0` 换成 1 | 27 列上送给 Desc2MOF 的输入不同 | `std_all.csv` 有 27 个精确的 0（第 2 章） |
 | SELFIES 没有映射回名字 | `filename` 里是原始 SELFIES | 语法金标准测试会和 Python 比较名字 |
 | DDIM 调用网络 `steps + 1` 次 | `--steps 50` 实际跑了 51 步 | 单元测试断言 `len == steps` |
+| 存活的束输出了 `[PAD]` | Python 屏蔽 `[PAD]` 键，并在最后一个非 `[PAD]` 位置读输出；Rust 读的是最后一个位置，导出的解码器也不屏蔽任何东西，所以出现 `[PAD]` 之后束就分叉了 | 本 PR 的独立复审；现在由一个偏向 `[PAD]` 的测试解码器覆盖 |
 
 其他情况（`topk ≥ 1`、`max_len ≤ 512`、scaler 模式、元数据长度）现在都会报出可读的错误，而不是悄悄输出胡话。
 
@@ -50,9 +51,9 @@
 **由原始代码生成的金标准文件。** 拿重写的代码和它自己比，什么也证明不了。`egmof-rs/tests/parity/make_fixtures.py` 导入*原始*的 Python 函数并记录它们的输出：
 
 * `grammar` → `tests/data/grammar_golden.json`：319 条序列（用真实的 `bb2tkn` 搭出的 40 个随机库 MOF，加上 8 种破坏方式：删掉一个片段、重复 `[SEP]`、换错构筑块、首个 token 不是拓扑、在 64 处截断、少一个 `[Lr]`、改掉一个 SELFIES 符号、CN token 标错）。文件保存了 Python 的判定、*一字不差的失败原因字符串*和名字；`tests/grammar.rs` 必须全部复现。CI 会重新生成这个文件，内容一变就失败；`tests/test_grammar.py` 从 Python 一侧再检查一遍。
-* `onnx` → 一个很小的随机 `Desc2MOF`（真实的类，`hid_dim = 32`），用真实的包装层导出，再加上 PyTorch 的 `generate_beam` 在 6 种配置下返回的序列。`tests/parity.rs` 用 ONNX Runtime 重放：**110/110 条束完全相同**。同一个目录还能当 `--models-dir`，做一次端到端的 `generate` 冒烟测试。
+* `onnx` → 一个很小的随机 `Desc2MOF`（真实的类，`hid_dim = 32`），用真实的包装层导出，再加上 PyTorch 的 `generate_beam` 在 8 种配置下返回的序列。有两处设计让测试数据不至于“放水”：把交叉注意力的权重放大，让不同描述符解码出不同的束（否则把样本弄混的 bug 根本看不出来）；再导出第二个解码器，除了偏向 `[PAD]` 以外完全相同，让存活的束真的会输出 `[PAD]`。如果没有束结束、没有存活束输出 `[PAD]`，或者某组束搜索配置里所有样本解码出同样的束，`make_fixtures.py` 会拒绝生成测试数据。`tests/parity.rs` 用 ONNX Runtime 全部重放：**155/155 条束完全相同**。同一个目录还能当 `--models-dir`，做一次 `generate` 冒烟测试，它只检查每个阶段都能跑通（随机权重生成不出语法有效的 MOF）。
 
-**变异检查：测试会失败吗？** 不会失败的测试只是装饰品。写完束搜索测试后，故意把长度惩罚的 bug 放回去（`lens + 2`）：第一套测试数据*没有*发现（所有束长度都差不多），于是加了一组 α = 2、温度更高的配置（`gnmt_strong_k5`），这次抓到了。这就是测试数据的配置列表看起来有点怪的原因。
+**变异检查：测试会失败吗？** 不会失败的测试只是装饰品。下面每个 bug 都被故意植入过，而且必须让对拍测试失败：把 SOS 计入长度；长度每步加 2；冻结的束长度还在增长；按原始分数而不是惩罚后的分数排名；忽略温度；只跑 `max_len − 1` 步；所有行都读第 0 个样本的编码器记忆；记忆缓存按存活行的个数而不是集合来判断；在最后一个位置而不是最后一个非 `[PAD]` 位置读输出；导出解码器时漏掉 `[PAD]` 掩码。十个全部被抓到。第一版测试数据漏掉了其中三个（SOS 计入长度、缓存判断、`[PAD]` 位置读取），所以现在才放大交叉注意力、加上偏向 `[PAD]` 的解码器，并检查样本之间确有差异。配置列表看起来有点怪（α = 2 配温度 1.3、一组截断在 5 个 token），也是同样的原因。
 
 **一处坦白的缺口。** Python 会用往返检查 `encoder(decoder(s)) == s` 拒掉一些 SELFIES 片段。Rust 没有 SELFIES 实现，做不到这一点。我们没有把它藏起来：`validator.rs` 把这类配体标记为*新配体*，`generate` 打印通过的 MOF 里有多少含新配体，语法测试还断言与 Python 的每一处分歧都恰好属于这一类。
 
@@ -64,7 +65,7 @@
 # Python 一侧（CPU 就够）
 pip install torch --index-url https://download.pytorch.org/whl/cpu
 pip install lightning transformers "pandas<3" scikit-learn selfies omegaconf einops pyyaml tqdm requests "numpy<2" pytest onnx onnxscript onnxruntime
-python -m pytest -q tests                                              # 15 个 Python 测试
+python -m pytest -q tests                                              # 16 个 Python 测试
 
 # Rust 一侧
 python egmof-rs/tests/parity/make_fixtures.py onnx /tmp/egmof-parity

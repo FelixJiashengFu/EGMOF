@@ -12,6 +12,8 @@ Two fixture sets:
   ``Desc2MOF``, ``Prop2Desc`` and ``MOFEncoder`` models (the real classes), exported with
   the real ``scripts/export_onnx.py`` wrappers, a matching ``metadata.json``, and the
   sequences that the original ``Decoder.generate_beam`` returns for random descriptors.
+  A second decoder (``desc2mof_decoder_pad.onnx``), identical except for a bias towards
+  ``[PAD]``, covers live beams that emit ``[PAD]``.
   ``cargo test --test parity`` replays the search through ONNX Runtime and must reproduce
   every sequence token for token; the same directory also works as ``--models-dir`` for
   an end-to-end ``egmof-rs generate`` smoke run (random weights, so the MOFs are nonsense,
@@ -214,6 +216,8 @@ def make_onnx(out_dir: Path, seed: int = 0) -> None:
         Prop2DescWrapper,
     )
 
+    import copy
+
     torch.manual_seed(seed)
     cfg = {
         "hid_dim": 32, "num_heads": 4, "num_layers": 1, "dropout": 0.0, "feature_size": 183,
@@ -221,70 +225,103 @@ def make_onnx(out_dir: Path, seed: int = 0) -> None:
         "metal_edge_size": 20, "selfies_size": 30, "cn_size": 11, "max_token_len": 512,
     }
     dec = Desc2MOF(cfg).model.eval()
-    # Untrained heads give nearly uniform logits; sharpen them so beams are well separated
-    # and float32 rounding (torch vs ONNX Runtime) cannot reorder candidates.
+    probe_desc = torch.randn(16, 183, 1)
+    probe_tgt = torch.randint(4, 1885, (16, 24))
+    probe_tgt[:, 0] = ds.SOS_TOKEN
+
+    def argmax_shift(model: torch.nn.Module, token: int, share: float) -> torch.Tensor:
+        """Bias that makes `token` the arg-max in about `share` of random decoding states."""
+        mem = model.encoder(model.pos_encoder(probe_desc))
+        h = model.decoder(model.pos_decoder(model.token_embedding(probe_tgt)), mem,
+                          tgt_mask=torch.triu(torch.full((24, 24), float("-inf")), diagonal=1))
+        logits = model.output_head(h).reshape(-1, model.total_vocab_size)
+        others = logits.clone()
+        others[:, token] = -float("inf")
+        return torch.quantile(others.max(dim=1).values - logits[:, token], share)
+
     with torch.no_grad():
+        # Untrained heads give nearly uniform logits; sharpen them so beams are well separated
+        # and float32 rounding (torch vs ONNX Runtime) cannot reorder candidates.
         dec.output_head.weight.mul_(8.0)
+        # Random cross-attention barely moves the logits, so without this most samples decode
+        # to identical beams and per-sample bugs (wrong memory row, length off by a constant)
+        # go unseen. Scaling it makes the descriptor matter.
+        for layer in dec.decoder.decoder.layers:
+            layer.multihead_attn.out_proj.weight.mul_(10.0)
         # Make EOS the arg-max in ~4% of decoding states, so that beams finish at different
         # lengths (exercises EOS locking and, with GNMT, the length penalty).
-        probe_desc = torch.randn(16, 183, 1)
-        mem = dec.encoder(dec.pos_encoder(probe_desc))
-        tgt = torch.randint(4, 1885, (16, 24))
-        tgt[:, 0] = ds.SOS_TOKEN
-        h = dec.decoder(dec.pos_decoder(dec.token_embedding(tgt)), mem,
-                        tgt_mask=torch.triu(torch.full((24, 24), float("-inf")), diagonal=1))
-        logits = dec.output_head(h).reshape(-1, dec.total_vocab_size)
-        others = logits.clone()
-        others[:, ds.EOS_TOKEN] = -float("inf")
-        gap = others.max(dim=1).values - logits[:, ds.EOS_TOKEN]
-        dec.output_head.bias[ds.EOS_TOKEN] += torch.quantile(gap, 0.04)
+        dec.output_head.bias[ds.EOS_TOKEN] += argmax_shift(dec, ds.EOS_TOKEN, 0.04)
+        # A second decoder, identical except that [PAD] is the arg-max in ~10% of states, so
+        # that live beams emit [PAD]. Exercises the PAD key mask and the "last non-PAD
+        # position" read of Python's next_logits, which a trained model rarely reaches.
+        dec_pad = copy.deepcopy(dec).eval()
+        dec_pad.output_head.bias[ds.PAD_TOKEN] += argmax_shift(dec_pad, ds.PAD_TOKEN, 0.10)
 
     out_dir.mkdir(parents=True, exist_ok=True)
-    enc_path, dec_path = out_dir / "desc2mof_encoder.onnx", out_dir / "desc2mof_decoder.onnx"
-    enc_w, dec_w = Desc2MOFEncoderWrapper(dec).eval(), Desc2MOFDecoderWrapper(dec).eval()
+    enc_path = out_dir / "desc2mof_encoder.onnx"
+    enc_w = Desc2MOFEncoderWrapper(dec).eval()
     desc_dummy = torch.randn(2, 183, 1)
     with torch.no_grad():
         mem = enc_w(desc_dummy)
     torch.onnx.export(enc_w, (desc_dummy,), str(enc_path), input_names=["desc"], output_names=["memory"],
                       dynamic_axes={"desc": {0: "batch"}, "memory": {0: "batch"}}, opset_version=17, dynamo=False)
-    tgt_dummy = torch.tensor([[1, 10, 1875], [1, 20, 1876]])
-    torch.onnx.export(dec_w, (mem, tgt_dummy), str(dec_path), input_names=["memory", "target_input"],
-                      output_names=["logits"],
-                      dynamic_axes={"memory": {0: "batch"}, "target_input": {0: "batch", 1: "seq"},
-                                    "logits": {0: "batch", 1: "seq"}}, opset_version=17, dynamo=False)
+    tgt_dummy = torch.tensor([[1, 10, 1875, 0], [1, 20, 0, 1876]])
+    for model, fname in [(dec, "desc2mof_decoder.onnx"), (dec_pad, "desc2mof_decoder_pad.onnx")]:
+        dec_w = Desc2MOFDecoderWrapper(model).eval()
+        torch.onnx.export(dec_w, (mem, tgt_dummy), str(out_dir / fname), input_names=["memory", "target_input"],
+                          output_names=["logits"],
+                          dynamic_axes={"memory": {0: "batch"}, "target_input": {0: "batch", 1: "seq"},
+                                        "logits": {0: "batch", 1: "seq"}}, opset_version=17, dynamo=False)
+        # Sanity: the exported decoder reproduces the module's logits (dummy rows contain PAD).
+        sess = ort.InferenceSession(str(out_dir / fname), providers=["CPUExecutionProvider"])
+        with torch.no_grad():
+            ref = dec_w(mem, tgt_dummy).numpy()
+        got = sess.run(None, {"memory": mem.numpy(), "target_input": tgt_dummy.numpy()})[0]
+        print(f"[PARITY] {fname} max|diff| = {np.abs(ref - got).max():.2e}")
 
-    # Sanity: the exported decoder reproduces the module's logits.
-    sess = ort.InferenceSession(str(dec_path), providers=["CPUExecutionProvider"])
-    with torch.no_grad():
-        ref = dec_w(mem, tgt_dummy).numpy()
-    got = sess.run(None, {"memory": mem.numpy(), "target_input": tgt_dummy.numpy()})[0]
-    print(f"[PARITY] decoder max|diff| = {np.abs(ref - got).max():.2e}")
-
-    runs = []
+    runs, stats = [], []
     g = torch.Generator().manual_seed(seed + 1)
-    for name, n, k, temp, max_len, alpha in [
-        ("default_k5", 6, 5, 1.0, 96, 0.0),
-        ("gnmt_k3", 4, 3, 1.0, 96, 0.6),
-        ("gnmt_strong_k5", 8, 5, 1.3, 64, 2.0),
-        ("hot_k4", 4, 4, 1.7, 64, 0.0),
-        ("k1_greedy", 3, 1, 1.0, 48, 0.0),
-        ("capped_k3", 3, 3, 1.0, 5, 0.0),
+    for name, model, fname, n, k, temp, max_len, alpha in [
+        ("default_k5", dec, "desc2mof_decoder.onnx", 6, 5, 1.0, 96, 0.0),
+        ("gnmt_k3", dec, "desc2mof_decoder.onnx", 4, 3, 1.0, 96, 0.6),
+        ("gnmt_strong_k5", dec, "desc2mof_decoder.onnx", 8, 5, 1.3, 64, 2.0),
+        ("hot_k4", dec, "desc2mof_decoder.onnx", 4, 4, 1.7, 64, 0.0),
+        ("k1_greedy", dec, "desc2mof_decoder.onnx", 6, 1, 1.0, 48, 0.0),
+        ("capped_k3", dec, "desc2mof_decoder.onnx", 3, 3, 1.0, 5, 0.0),
+        ("pad_k3", dec_pad, "desc2mof_decoder_pad.onnx", 4, 3, 1.0, 40, 0.0),
+        ("pad_gnmt_k5", dec_pad, "desc2mof_decoder_pad.onnx", 6, 5, 1.0, 40, 2.0),
     ]:
         desc = torch.randn(n, 183, 1, generator=g)
         with torch.no_grad():
-            seqs, raw, final, lens = dec.generate_beam(
+            seqs, raw, final, lens = model.generate_beam(
                 desc, beam_width=k, temperature=temp, max_token_len=max_len,
                 use_gnmt_length_penalty=alpha > 0, length_penalty_alpha=alpha if alpha > 0 else 0.6,
             )
         runs.append({
-            "name": name, "num_samples": n, "beam_width": k, "temperature": temp, "max_len": max_len,
-            "length_penalty_alpha": alpha,
+            "name": name, "decoder": fname, "num_samples": n, "beam_width": k, "temperature": temp,
+            "max_len": max_len, "length_penalty_alpha": alpha,
             "desc": desc.reshape(-1).tolist(),
             "expected": seqs.reshape(n * k, -1).tolist(),
             "raw_scores": raw.reshape(-1).tolist(),
         })
-        finished = sum(1 for s in seqs.reshape(n * k, -1).tolist() if ds.EOS_TOKEN in s)
-        print(f"     {name:12s} beams={n * k:3d} finished_with_eos={finished}")
+        flat = seqs.reshape(n * k, -1).tolist()
+        bodies = [s[: s.index(ds.EOS_TOKEN)] if ds.EOS_TOKEN in s else s for s in flat]
+        finished = sum(1 for s in flat if ds.EOS_TOKEN in s)
+        # Python only right-pads after an early stop, when every beam already ended with EOS,
+        # so any [PAD] before the first EOS (or in a beam without EOS) was emitted by a live beam.
+        body_pad = sum(b.count(ds.PAD_TOKEN) for b in bodies)
+        distinct = len({tuple(map(tuple, flat[i * k : (i + 1) * k])) for i in range(n)})
+        stats.append((name, n, finished, body_pad, distinct))
+        print(f"     {name:14s} beams={n * k:3d} finished_with_eos={finished:3d} "
+              f"pad_in_body={body_pad:4d} distinct_samples={distinct}/{n}")
+    # Guard against degenerate fixtures that would let real bugs through unnoticed.
+    assert sum(st[2] for st in stats) > 0, "no beam finished with EOS"
+    assert sum(st[3] for st in stats if st[0].startswith("pad_")) > 0, "no live beam emitted [PAD]"
+    # Greedy decoding of random weights picks the same tokens whatever the descriptor, so the
+    # per-sample check applies to the beam runs (k > 1), which cover per-sample bookkeeping.
+    for (name, n, _, _, distinct), run in zip(stats, runs):
+        if n > 1 and run["beam_width"] > 1:
+            assert distinct > 1, f"{name}: every sample decoded to the same beams"
     # --- tiny Prop2Desc and MOF2Desc so the directory is a complete --models-dir -------
     rng = np.random.default_rng(seed)
     mean = rng.normal(size=183).tolist()

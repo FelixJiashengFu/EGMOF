@@ -49,8 +49,9 @@ cargo build --release
 | 测试 | 比较内容 | 位置 |
 | --- | --- | --- |
 | 语法 | Rust `check` / `decode_token2mof` 与 Python `is_valid` / `decode_token2mof`，319 条序列（40 个真实库内 MOF + 8 类人为破坏），连失败原因字符串都要一致 | `tests/grammar.rs` |
-| 束搜索 | Rust 经 ONNX Runtime 的束搜索 vs PyTorch `Decoder.generate_beam`（随机初始化的小模型）：**6 种配置共 110 条束**逐 token 一致（束宽 1–5、温度 1.0–1.7、α = 0 / 0.6 / 2.0、被 `max_len` 截断的情形） | `tests/parity.rs` |
-| 端到端 | 同一套小模型上跑 `inspect` 与 `generate`（DDIM 和 DDPM） | CI 的 `parity` 任务 |
+| 束搜索 | Rust 经 ONNX Runtime 的束搜索 vs PyTorch `Decoder.generate_beam`（随机初始化的小模型）：**8 种配置共 155 条束**逐 token 一致（束宽 1–5、温度 1.0–1.7、α = 0 / 0.6 / 1.0 / 2.0、被 `max_len` 截断的情形，以及一个偏向 `[PAD]`、让存活束输出 `[PAD]` 的解码器）；故意植入的 10 种 bug（长度、记忆、缓存、`[PAD]` 处理等）每一种都会让它失败 | `tests/parity.rs` |
+| 冒烟测试 | 同一套小模型上跑 `inspect` 与 `generate`（DDIM 和 DDPM）；只检查每个阶段都能跑通（随机权重生成不出语法有效的 MOF，测试数据里也没有 `rf_model.onnx`） | CI 的 `parity` 任务 |
+| 单元测试 | 噪声调度（含 DDIM 用真实噪声还原 `x0`）、scaler 的 `eps` 位置（含 desc2mof 编码/解码两步）、GNMT 公式、选束与通过规则 | `src/*.rs` |
 
 金标准全部由**原版 Python 函数**生成，不是重写一遍再自己跟自己比。CI 会重新生成语法金标准，和仓库里的文件不一致就失败。
 
@@ -65,6 +66,7 @@ cargo build --release
 | scaler 的 `eps` | 丢掉了，`std≈0` 时改成除以 1 | 与 Python 逐处一致：`(x − mean)/(std + 1e-6)` | 有 27 列描述符标准差恰为 0，这些列送进 Desc2MOF 的数完全不同 |
 | MOF 名称 | 库内配体直接打印 SELFIES | 经 `selfies2bb` 还原为 `pcu+N101+E1` | 40 个金标准库内 MOF 里 36 个含 SELFIES 配体 |
 | DDIM 步数 | 实际调用网络 `steps + 1` 次 | 恰好 `steps` 次 | `--steps 50` 就是 50 步 |
+| 存活束输出 `[PAD]` | 在最后一个位置读解码器输出；导出的解码器不屏蔽 `[PAD]` 键 | 与 Python 的 `next_logits` 一样：在最后一个非 `[PAD]` 位置读输出，并屏蔽 `[PAD]` 键 | 训练好的模型很少遇到，但一旦出现，束就和 Python 分叉。**请用新的 `scripts/export_onnx.py` 重新导出解码器** |
 | 束搜索开销 | 每步对所有束跑解码器并复制记忆张量 | 只跑存活束，存活集合不变就不重新拷贝 | 结束的束不再浪费算力 |
 | 健壮性 | 输入异常时静默出错 | 检查空运行、`topk` 过大、`max_len > 512`、非 standard scaler、metadata 长度不匹配 | 报清楚的错误 |
 

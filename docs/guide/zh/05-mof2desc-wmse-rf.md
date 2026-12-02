@@ -46,7 +46,7 @@ WMSE(x, x̂) = Σ_d w_d (x̂_d − x_d)² / Σ_d w_d
 2. 如果一条有效的都没有，报告第 0 条束（Python 对全是 `inf` 的行做 `argmin` 返回 0），但把这个样本标记为失败；
 3. 一个样本*通过*，当且仅当存在有效束**并且**选中的 WMSE `< wmse_target`。
 
-Python 测试 `tests/test_selection.py` 用一个替身 MOF2Desc 检查这三条规则；Rust 单元测试 `selection_prefers_lowest_wmse_among_valid` 检查同样的规则，连 numpy 的并列处理（取第一个下标）也一样。
+`tests/test_selection.py` 里的 Python 测试用一个替身 MOF2Desc 检查全部三条规则，其中包括 WMSE 恰好等于阈值的有效束（它不通过，因为比较是严格小于）。Rust 一侧，`selection_prefers_lowest_wmse_among_valid` 检查规则 1–2，连 numpy 的并列处理（取第一个下标）也一样；`pass_rule_needs_a_valid_beam_and_wmse_strictly_below_target` 检查规则 3。
 
 ## 5.4 随机森林：`pred_value` 从哪来
 

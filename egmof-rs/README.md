@@ -88,9 +88,9 @@ ORT_LIB_LOCATION=$CAPI ORT_PREFER_DYNAMIC_LINK=1 LD_LIBRARY_PATH=$CAPI cargo tes
 | Test | What it compares | Where |
 | --- | --- | --- |
 | Grammar | `validator::check` / `decode_token2mof` vs. Python `is_valid` / `decode_token2mof` on 319 sequences (40 real library MOFs + 8 kinds of corruption), including the exact failure-reason strings | `tests/grammar.rs`, `tests/data/grammar_golden.json` |
-| Beam search | `beam::generate_beam` through ONNX Runtime vs. PyTorch `Decoder.generate_beam` on a tiny random Desc2MOF: **110 beams in 6 configurations** (beam widths 1–5, temperature 1.0–1.7, GNMT α = 0 / 0.6 / 2.0, a run capped by `max_len`) must match token for token | `tests/parity.rs`, fixtures from `tests/parity/make_fixtures.py onnx` |
-| End-to-end | `inspect` + `generate` (DDIM and DDPM) on the same tiny exported models | CI job `parity` |
-| Unit | schedules (incl. DDIM recovering `x0` from oracle noise), scaler `eps` placement, GNMT formula, selection rule | `src/*.rs` |
+| Beam search | `beam::generate_beam` through ONNX Runtime vs. PyTorch `Decoder.generate_beam` on a tiny random Desc2MOF: **155 beams in 8 configurations** (beam widths 1–5, temperature 1.0–1.7, GNMT α = 0 / 0.6 / 1.0 / 2.0, a run capped by `max_len`, and a decoder biased so that live beams emit `[PAD]`) must match token for token; ten planted bugs (length, memory, cache, `[PAD]` handling, …) each make it fail | `tests/parity.rs`, fixtures from `tests/parity/make_fixtures.py onnx` |
+| Smoke run | `inspect` + `generate` (DDIM and DDPM) on the same tiny exported models; checks only that every stage runs (random weights give no grammar-valid MOFs and the fixtures have no `rf_model.onnx`) | CI job `parity` |
+| Unit | schedules (incl. DDIM recovering `x0` from oracle noise), scaler `eps` placement (incl. the desc2mof encode/decode hops), GNMT formula, beam selection and the pass rule | `src/*.rs` |
 
 The golden files are produced **by the original Python functions**, not by a re-implementation. CI regenerates the grammar file and fails if it differs from the committed one.
 
@@ -107,6 +107,7 @@ The golden files are produced **by the original Python functions**, not by a re-
 | Scaler `eps` | dropped; `std ≈ 0` replaced by 1 | `(x − mean)/(std + 1e-6)` exactly where Python uses it | 27 descriptor columns have std = 0, so the inputs to Desc2MOF differed on those columns |
 | MOF names | raw SELFIES printed for library linkers | mapped back through `selfies2bb` (`pcu+N101+E1`) | 36 of 40 golden library MOFs contain a SELFIES linker |
 | DDIM schedule | `steps + 1` network calls | exactly `steps`, from `T` to 1 | `--steps 50` now means 50 |
+| `[PAD]` emitted by a live beam | decoder output read at the last position; exported decoder did not mask `[PAD]` keys | read at the last non-`[PAD]` position and `[PAD]` keys masked, as in Python's `next_logits` | rare with trained weights, but the beams diverged from Python after it. **Re-export the decoder** with the new `scripts/export_onnx.py` |
 | Beam search cost | decoder run on all beams, memory copied every step | only live beams, memory re-gathered only when that set changes | finished beams no longer cost decoder time |
 | Robustness | silent wrong results on bad input | checks for empty runs, `topk > vocab`, `max_len > 512`, non-standard scalers, mismatched metadata lengths | readable errors instead of panics |
 | CLI | `generate` | + `inspect`, `validate`, `--hit-window`; summary shows grammar-valid beams and novel linkers; property name/unit from metadata | |

@@ -376,9 +376,46 @@ mod tests {
         let dec_plain = sc.decode(&enc, 1, 3, false);
         assert!(
             (dec_plain[0] - (0.8 * 2.0 + 10.0)).abs() < 1e-5,
-            "desc2mof decode omits eps"
+            "ScalerConfig::decode without eps"
         );
         assert!((sc.encode_target(20.0) - 1.0 / 1.1).abs() < 1e-6);
+    }
+
+    /// Smallest metadata that passes `check`, with a 2-D descriptor whose second column is
+    /// constant (std = 0), like the 27 constant RAC columns.
+    fn tiny_meta(desc2mof_eps: f32) -> Metadata {
+        let sc = serde_json::json!({"mode": "standard", "mean": [10.0, 0.0], "std": [2.0, 0.0],
+                                    "target_mean": 0.0, "target_std": 1.0});
+        let raw = serde_json::json!({
+            "vocab_size": 4, "vocab_decode": ["[PAD]", "[SOS]", "[EOS]", "[SEP]"],
+            "special_tokens": {"pad": 0, "sos": 1, "eos": 2, "sep": 3},
+            "ranges": {"topo_start": 4, "topo_end": 4, "node_start": 4, "node_end": 4,
+                       "edge_start": 4, "edge_end": 4, "selfies_start": 4, "selfies_end": 4,
+                       "cn_start": 4, "cn_end": 4},
+            "lr_token_id": 0, "topo_cn_dict": {}, "bb_cn_dict": {},
+            "desc2mof_mean": [10.0, 0.0], "desc2mof_std": [2.0, 0.0], "desc2mof_eps": desc2mof_eps,
+            "prop2desc_scaler": sc, "sk_scaler": sc, "feature_importances": [1.0, 1.0],
+            "diffusion": {"timestep": 10, "scheduler_mode": "linear", "beta_start": 1e-4,
+                          "beta_end": 0.02, "padded_dim": 2}
+        });
+        Metadata::from_json(&raw.to_string()).unwrap()
+    }
+
+    #[test]
+    fn desc2mof_encode_adds_eps_and_decode_does_not() {
+        // The real hops used by the pipeline: Stage A → B input (encode, with eps, which keeps
+        // the std = 0 column finite) and the RF chain (decode, no eps), as in Python's
+        // desc2mof `Scaler`.
+        let m = tiny_meta(0.5);
+        assert_eq!(
+            m.encode_desc2mof(&[12.0, 1.0], 1),
+            vec![2.0 / 2.5, 1.0 / 0.5]
+        );
+        assert_eq!(m.decode_desc2mof(&[1.0, 1.0], 1), vec![12.0, 0.0]);
+        // Default eps 1e-6: a 3e-6 offset on a constant column is 3 standard units.
+        let m = tiny_meta(1e-6);
+        let z = m.encode_desc2mof(&[10.0, 3e-6], 1);
+        assert!((z[1] - 3.0).abs() < 1e-4, "got {}", z[1]);
     }
 
     #[test]

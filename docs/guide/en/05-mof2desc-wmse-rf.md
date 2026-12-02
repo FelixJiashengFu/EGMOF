@@ -46,7 +46,7 @@ The weights `w_d` are the **feature importances of a random forest** trained to 
 2. if no beam is valid, report beam 0 (Python: `argmin` over an all-`inf` row returns 0) but mark the sample as failed;
 3. a sample *passes* iff some beam is valid **and** the chosen WMSE `< wmse_target`.
 
-The Python test `tests/test_selection.py` checks these three rules with a stub MOF2Desc; the Rust unit test `selection_prefers_lowest_wmse_among_valid` checks the same rules including numpy's tie-breaking (first index wins).
+The Python tests in `tests/test_selection.py` check all three rules with a stub MOF2Desc, including a valid beam whose WMSE is exactly the target (it fails: the comparison is strict). In Rust, `selection_prefers_lowest_wmse_among_valid` checks rules 1–2 including numpy's tie-breaking (first index wins), and `pass_rule_needs_a_valid_beam_and_wmse_strictly_below_target` checks rule 3.
 
 ## 5.4 The random forest: where `pred_value` comes from
 

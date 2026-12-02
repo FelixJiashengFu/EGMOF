@@ -85,7 +85,7 @@ x_{t'} = sqrt(ᾱ_{t'}) · x̂_0 + sqrt(1−ᾱ_{t'}) · ε_θ        for any t'
 
 so we can jump along a short sub-sequence `T = τ_1 > τ_2 > … > τ_S = 1 → 0`. *Code:* `ddim_update` in `diffusion.rs`; `ddim_timesteps(S)` returns exactly `S` evenly spaced steps. The unit test `ddim_with_oracle_noise_recovers_x0` checks the key identity: if `ε_θ` were the true noise, one jump to `t' = 0` returns `x_0` exactly.
 
-Because the same `ε_θ` is reused, DDIM needs no retraining. The cost is a (usually small) change in the sample distribution; the `egmof-rs` README benchmark measured a comparable RF-predicted hit rate (96.4 % vs. 100 %) with 20× fewer UNet calls (50 instead of 1,000), though that table predates the parity fixes of Chapter 7. Treat DDIM results as "same model, different sampler", not as the paper's method.
+Because the same `ε_θ` is reused, DDIM needs no retraining. The cost is a (usually small) change in the sample distribution; the `egmof-rs` README benchmark measured a comparable RF-predicted hit rate (96.4 % vs. 100 %) with about 20× fewer UNet calls (51 instead of 1,000: before the Chapter 7 fix, `--steps 50` made 51 calls), though that table predates the parity fixes. Treat DDIM results as "same model, different sampler", not as the paper's method.
 
 > 📖 **Textbook link.**
 > * Prince, *Understanding Deep Learning* (MIT Press, 2023), **Ch. 18 "Diffusion models"**: forward process, reparameterisation (1), the posterior (2)–(3), the ε-loss (4), plus a discussion of faster samplers such as DDIM.
@@ -105,6 +105,6 @@ Because the same `ε_θ` is reused, DDIM needs no retraining. The cost is a (usu
 
 1. `ᾱ_t · 1 + (1 − ᾱ_t) = 1`. Unscaled descriptors (e.g. `cv` ~ 10⁴) would not be "destroyed" by unit noise.
 2. `sqrt(ᾱ_t)` ≈ 1.000, 0.724, 0.280, 0.058, 0.006; the SNR crosses 1 at `t ≈ 259`.
-3. No: deterministic DDPM ("σ = 0") and DDIM differ in the coefficient of `ε_θ`; they agree only to first order in `β_t`.
+3. No. Both multiply `x_t` by `1/sqrt(α_t)`, but the `ε_θ` coefficient of the DDIM step is about half that of σ = 0 DDPM (≈ `−β_t / (2·sqrt(α_t)·sqrt(1−ᾱ_t))` vs. `−β_t / (sqrt(α_t)·sqrt(1−ᾱ_t))`; on this schedule the ratio is 0.50–0.52 for every `t ≥ 10`; only the very last steps differ, and at `t = 1` both give the same step). So they already differ at first order in `β_t`: σ = 0 DDPM is the reverse-SDE drift without its noise, DDIM the probability-flow ODE, whose score term is half as large.
 4. Python: `decode(x_t[:, :, : self.dim])`; Rust: the final copy loop in `sample_descriptors`.
 </details>

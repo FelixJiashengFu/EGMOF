@@ -33,10 +33,9 @@ fn beam_search_matches_pytorch_generate_beam() {
         .unwrap()
         .commit_from_file(dir.join("desc2mof_encoder.onnx"))
         .unwrap();
-    let mut dec = Session::builder(&env)
-        .unwrap()
-        .commit_from_file(dir.join("desc2mof_decoder.onnx"))
-        .unwrap();
+    // Runs name their decoder: the main one, or a copy biased towards [PAD] (see
+    // make_fixtures.py). Sessions are opened once per file.
+    let mut decoders: std::collections::HashMap<String, Session> = Default::default();
 
     let (sos, eos, pad) = (
         meta.special_tokens.sos,
@@ -59,27 +58,43 @@ fn beam_search_matches_pytorch_generate_beam() {
             .iter()
             .map(|v| v.as_f64().unwrap() as f32)
             .collect();
-        let got = generate_beam(&mut enc, &mut dec, &desc, n, &cfg, &meta).unwrap();
+        let dec_file = run["decoder"]
+            .as_str()
+            .unwrap_or("desc2mof_decoder.onnx")
+            .to_string();
+        let dec = decoders.entry(dec_file.clone()).or_insert_with(|| {
+            Session::builder(&env)
+                .unwrap()
+                .commit_from_file(dir.join(&dec_file))
+                .unwrap()
+        });
+        let got = generate_beam(&mut enc, dec, &desc, n, &cfg, &meta).unwrap();
         let expected = run["expected"].as_array().unwrap();
         assert_eq!(got.len(), expected.len(), "{name}: number of beams");
 
         for (i, (g, e)) in got.iter().zip(expected).enumerate() {
-            // Python: SOS stripped, frozen beams repeat EOS, right-padded to max_len.
-            // Rust:   SOS kept,     frozen beams pad,        no right padding.
-            // Compare the generated content up to and including the first EOS.
-            let norm = |s: Vec<i64>| -> Vec<i64> {
-                let mut out = Vec::new();
-                for t in s {
-                    if t == sos || t == pad {
-                        continue;
-                    }
-                    out.push(t);
-                    if t == eos {
-                        break;
+            // Python: SOS stripped, frozen beams repeat EOS, right-padded with PAD to max_len.
+            // Rust:   SOS kept,     frozen beams append PAD, no right padding.
+            // Compare the generated content up to and including the first EOS; a beam that
+            // never emitted EOS is compared without its trailing PADs. A [PAD] emitted by a
+            // live beam (inside the body) is kept, so that path is compared too.
+            let norm = |s: &[i64]| -> Vec<i64> {
+                let mut out: Vec<i64> = match s.iter().position(|&t| t == eos) {
+                    Some(p) => s[..=p].to_vec(),
+                    None => s.to_vec(),
+                };
+                if out.last() != Some(&eos) {
+                    while out.last() == Some(&pad) {
+                        out.pop();
                     }
                 }
                 out
             };
+            assert_eq!(
+                g.first(),
+                Some(&sos),
+                "{name}: Rust beam {i} must start with SOS"
+            );
             let e: Vec<i64> = e
                 .as_array()
                 .unwrap()
@@ -87,8 +102,8 @@ fn beam_search_matches_pytorch_generate_beam() {
                 .map(|v| v.as_i64().unwrap())
                 .collect();
             assert_eq!(
-                norm(g.clone()),
-                norm(e),
+                norm(&g[1..]),
+                norm(&e),
                 "{name}: beam {i} (sample {}, rank {})",
                 i / cfg.beam_width,
                 i % cfg.beam_width

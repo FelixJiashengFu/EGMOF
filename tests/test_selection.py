@@ -57,3 +57,20 @@ def test_selects_lowest_wmse_valid_beam():
     assert np.isclose(passed["wmse"].iloc[0], 0.09 / 3)
     # Sample 1: no valid beam -> beam 0 reported, filtered out.
     assert failed["filename"].tolist() == ["pcu+N101"]
+
+
+def test_valid_beam_at_or_above_wmse_target_fails():
+    """Rule 3: a sample passes only if its chosen (valid) beam has WMSE strictly below the target."""
+    good = _seq("N101", "E1")
+    all_output = [good, good]  # two samples, one beam each
+    target = np.zeros((2, 3), dtype=np.float32)
+    # Weight only on the first feature, so WMSE = x^2 exactly: sample 0 -> 0.81, sample 1 -> 0.25.
+    preds = torch.tensor([[0.9, 0, 0], [0.5, 0, 0]], dtype=torch.float32)
+    target_data = types.SimpleNamespace(x=target[..., None])
+    passed, failed, _ = run_mof2desc_and_select(
+        StubMOF2Desc(preds), all_output, target_data, feature_size=3, weights=[1.0, 0.0, 0.0],
+        topk=1, wmse_target=0.25, device="cpu",
+    )
+    assert passed.empty  # 0.81 > 0.25, and 0.25 is not strictly below 0.25
+    assert failed["filename"].tolist() == ["pcu+N101+E1", "pcu+N101+E1"]
+    assert np.allclose(failed["wmse"].to_numpy(), [0.81, 0.25], atol=1e-6)

@@ -60,6 +60,12 @@ pub fn select_beam(wmses: &[f32], valid: &[bool]) -> (usize, f32, bool) {
     }
 }
 
+/// Python's `final_mask` for one sample: some beam is grammar-valid **and** the chosen beam's
+/// WMSE is strictly below `wmse_target`.
+pub fn passes(any_valid: bool, wmse: f32, wmse_target: f32) -> bool {
+    any_valid && wmse < wmse_target
+}
+
 fn run_mof2desc(sess: &mut Session, seqs: &[Vec<i64>], meta: &Metadata) -> Result<Vec<f32>> {
     let dim = meta.desc_dim();
     let st = &meta.special_tokens;
@@ -140,7 +146,7 @@ pub fn run_mof2desc_and_select(
     for s in 0..num_samples {
         let r = s * topk..(s + 1) * topk;
         let (b, w, any_valid) = select_beam(&wmses[r.clone()], &valid_flags[r]);
-        chosen.push((s * topk + b, w, any_valid && w < wmse_target));
+        chosen.push((s * topk + b, w, passes(any_valid, w, wmse_target)));
     }
 
     let rf_preds: Option<Vec<f32>> = match rf_sess {
@@ -207,5 +213,16 @@ mod tests {
         assert_eq!(select_beam(&[0.4, 0.1], &[false, false]), (0, 0.4, false));
         // Ties keep the first beam (numpy argmin semantics).
         assert_eq!(select_beam(&[0.2, 0.2], &[true, true]), (0, 0.2, true));
+    }
+
+    #[test]
+    fn pass_rule_needs_a_valid_beam_and_wmse_strictly_below_target() {
+        assert!(passes(true, 0.49, 0.5));
+        assert!(
+            !passes(true, 0.5, 0.5),
+            "the threshold itself fails (strict <)"
+        );
+        assert!(!passes(true, 0.81, 0.5));
+        assert!(!passes(false, 0.1, 0.5), "no valid beam never passes");
     }
 }

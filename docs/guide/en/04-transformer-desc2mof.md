@@ -24,7 +24,7 @@ Treating each descriptor as a "word" lets cross-attention learn which descriptor
 
 **Training (teacher forcing).** The decoder input is the true sequence shifted right (`[SOS] + seq`), the label is `seq + [EOS]` (`CSVDataset.make_target_data`). A causal mask (`torch.triu(..., diagonal=1)`) stops position `t` from peeking at `t+1…`. The loss is cross-entropy ignoring `[PAD]` (`Desc2MOF.training_step`). The README notes that the paper's extra "combination loss" is configured but not implemented in this code.
 
-> 📖 **Textbook link.** Prince, *Understanding Deep Learning*, **Ch. 12 "Transformers"** (self- and cross-attention, encoder–decoder, masking). Bishop & Bishop, *Deep Learning*, **Ch. 12 "Transformers"**. Zhang, Lipton, Li & Smola, *Dive into Deep Learning* (CUP, 2023), **Ch. 10** (encoder–decoder, seq2seq, §10.8 beam search) and **Ch. 11 "Attention Mechanisms and Transformers"**. Jurafsky & Martin, *Speech and Language Processing* (3rd ed. draft), the chapter on machine translation and encoder–decoder models (chapter numbers change between drafts). Original: Vaswani *et al.*, NeurIPS 2017.
+> 📖 **Textbook link.** Prince, *Understanding Deep Learning*, **Ch. 12 "Transformers"** (self- and cross-attention, encoder–decoder, masking). Bishop & Bishop, *Deep Learning*, **Ch. 12 "Transformers"**. Zhang, Lipton, Li & Smola, *Dive into Deep Learning* (CUP, 2023; numbering as in the print edition, online at en-v2.d2l.ai), **Ch. 10** (encoder–decoder, seq2seq, §10.8 beam search) and **Ch. 11 "Attention Mechanisms and Transformers"**. Jurafsky & Martin, *Speech and Language Processing* (3rd ed. draft), the chapter on machine translation and encoder–decoder models (chapter numbers change between drafts). Original: Vaswani *et al.*, NeurIPS 2017.
 
 ## 4.2 Why SELFIES
 
@@ -60,7 +60,7 @@ Final ranking with raw scores: `A·EOS` (−1.1) > `A·B·EOS` (−1.6).
 
 **Temperature.** The search ranks by `log_softmax(logits / T)`. `T > 1` flattens the distribution (more diverse beams), `T < 1` sharpens it. With beam search (unlike sampling) `T` only changes how scores add up across steps, so its effect is milder than you might expect.
 
-> 📖 **Textbook link.** Beam search and length normalisation: *Dive into Deep Learning*, **§10.8 "Beam Search"**; Jurafsky & Martin, the machine-translation chapter (beam search, length normalisation). GNMT: Wu *et al.*, arXiv:1609.08144 (2016), §7.
+> 📖 **Textbook link.** Beam search and length normalisation: *Dive into Deep Learning* (CUP 2023), **§10.8 "Beam Search"** (§9.8 in the Chinese edition); Jurafsky & Martin, the machine-translation chapter (beam search, length normalisation). GNMT: Wu *et al.*, arXiv:1609.08144 (2016), §7.
 
 ## 4.4 Two implementation details worth knowing
 

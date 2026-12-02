@@ -38,8 +38,8 @@ Let `G` be the set of generated MOFs for a target `y*`, and `σ` the training st
 
 | Metric | Definition | Trap |
 | --- | --- | --- |
-| **Validity** | fraction of `G` that passes the grammar (`is_valid`) and, for built CIFs, the geometry/chemistry checks (PORMAKE RMSD, MOFChecker, MOSAEC) | grammar validity ≠ synthesisability; always say which checks were applied |
-| **Hit rate (ε = 1σ)** | fraction of valid MOFs with `|y(m) − y*| ≤ σ` | `y(m)` from a surrogate (RF, PMTransformer) is cheaper but noisier than GCMC; with σ = 7.49 g/L the window for H₂ is 15 g/L wide |
+| **Validity** | fraction of `G` that passes the grammar (`is_valid`) and, for built CIFs, the geometry/chemistry checks (in this repository the builder's atom-count, metal and 4.5 Å cell-length filters; the paper also applies MOFChecker and MOSAEC) | grammar validity ≠ synthesisability; always say which checks were applied |
+| **Hit rate (ε = 1σ)** | fraction of valid MOFs with `\|y(m) − y*\| ≤ σ` | `y(m)` from a surrogate (RF, PMTransformer) is cheaper but noisier than GCMC; with σ = 7.49 g/L the window for H₂ is 15 g/L wide |
 | **Uniqueness** | distinct names / valid names | beam search with the same descriptor can return duplicates |
 | **Novelty** | fraction not in the training set; for building blocks, SELFIES linkers not in the PORMAKE library | novel ≠ good; check synthetic accessibility (the paper reports SCScore < 4) |
 

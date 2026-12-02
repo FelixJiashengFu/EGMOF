@@ -21,6 +21,8 @@ python scripts/export_onnx.py          # 导出 ONNX + metadata.json（每次都
 python scripts/export_onnx.py --help   # 其他任务：指定 checkpoint、config、RF、性质名称/单位、输出目录
 ```
 
+导出结果写在 `egmof-rs/models/`（后面命令里的 `--models-dir models` 就指它）：`prop2desc_unet.onnx`、`desc2mof_encoder.onnx`、`desc2mof_decoder.onnx`、`mof2desc_encoder.onnx`、`rf_model.onnx`（可选的随机森林性质预测器，需要 `skl2onnx`）和 `metadata.json`（词表、`topo_cn_dict`、`bb_cn_dict`、`selfies2bb`、含 `eps` 的 scaler、特征重要性、性质名称/单位）。文件大小见英文版第 1 节。
+
 旧版导出脚本生成的 `metadata.json` 仍可读取：缺失的 `eps` 默认 `1e-6`，`selfies2bb` 由 `bb2selfies` 反推。库里有两个 SELFIES 各被两个构筑块共用（E12/E36、E23/E24）；按排序反转会保留排在后面的名字（E36、E24），与 Python 的 `selfies2bb.pkl` 完全一致。
 
 ## 2. 编译、测试、运行
@@ -69,6 +71,7 @@ cargo build --release
 | 存活束输出 `[PAD]` | 在最后一个位置读解码器输出；导出的解码器不屏蔽 `[PAD]` 键 | 与 Python 的 `next_logits` 一样：在最后一个非 `[PAD]` 位置读输出，并屏蔽 `[PAD]` 键 | 训练好的模型很少遇到，但一旦出现，束就和 Python 分叉。**请用新的 `scripts/export_onnx.py` 重新导出解码器** |
 | 束搜索开销 | 每步对所有束跑解码器并复制记忆张量 | 只跑存活束，存活集合不变就不重新拷贝 | 结束的束不再浪费算力 |
 | 健壮性 | 输入异常时静默出错 | 检查空运行、`topk` 过大、`max_len > 512`、非 standard scaler、metadata 长度不匹配 | 报清楚的错误 |
+| 命令行 | 只有 `generate` | 新增 `inspect`、`validate`、`--hit-window`；汇总显示语法有效的束与新配体数；性质名称/单位取自 metadata | |
 
 ## 5. 实测基准
 

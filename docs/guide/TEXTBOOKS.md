@@ -49,7 +49,7 @@ Each row maps one EGMOF concept to where it lives in the paper/code, the textboo
 - [D2] C. M. Bishop, H. Bishop, *Deep Learning: Foundations and Concepts*, Springer, 2024.
 - [D3] I. Goodfellow, Y. Bengio, A. Courville, *Deep Learning*, MIT Press, 2016.
 - [D4] K. P. Murphy, *Probabilistic Machine Learning: Advanced Topics*, MIT Press, 2023.
-- [D5] A. Zhang, Z. C. Lipton, M. Li, A. J. Smola, *Dive into Deep Learning*, Cambridge University Press, 2023 (d2l.ai; 中文版《动手学深度学习》).
+- [D5] A. Zhang, Z. C. Lipton, M. Li, A. J. Smola, *Dive into Deep Learning*, Cambridge University Press, 2023. Section numbers follow this print edition (free online at en-v2.d2l.ai; the current d2l.ai site is renumbered). 中文版《动手学深度学习》（第 2 版，zh.d2l.ai）章节号不同：§10.6–10.8 对应 §9.6–9.8，第 11 章对应第 10 章“注意力机制”。
 - [D6] D. Jurafsky, J. H. Martin, *Speech and Language Processing*, 3rd ed. draft (chapter numbers vary between drafts).
 
 **Statistics & information theory**
@@ -68,7 +68,7 @@ Each row maps one EGMOF concept to where it lives in the paper/code, the textboo
 **中文教材 · Chinese-language textbooks**
 - [Z1] 周志华，《机器学习》，清华大学出版社，2016（第 4 章 决策树；第 8 章 集成学习，§8.3 Bagging 与随机森林）。
 - [Z2] 天津大学物理化学教研室 编，《物理化学》，高等教育出版社（“界面现象”一章讲吸附与等温线；章号随版本不同）。
-- 常用中译本 · Chinese translations: [D5]《动手学深度学习》；[A1]《物理化学》（Atkins）；[A4]《分子模拟：从算法到应用》；[E1]《Rust 程序设计语言》（社区译本）；[E2]《修改代码的艺术》。
+- 常用中译本 · Chinese translations: [D5]《动手学深度学习》（章节号与英文版不同，见 [D5] 条目）；[A1]《物理化学》（Atkins）；[A4]《分子模拟：从算法到应用》；[E1]《Rust 程序设计语言》（社区译本）；[E2]《修改代码的艺术》。
 
 **Software engineering**
 - [E1] S. Klabnik, C. Nichols, *The Rust Programming Language*, No Starch Press (doc.rust-lang.org/book).

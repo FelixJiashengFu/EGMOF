@@ -57,7 +57,7 @@
 
 **一处坦白的缺口。** Python 会用往返检查 `encoder(decoder(s)) == s` 拒掉一些 SELFIES 片段。Rust 没有 SELFIES 实现，做不到这一点。我们没有把它藏起来：`validator.rs` 把这类配体标记为*新配体*，`generate` 打印通过的 MOF 里有多少含新配体，语法测试还在 433 条序列上检查：Rust 接受而 Python 拒绝的每一条都含有这样的配体。（这一点普遍成立：库里 248 个 SELFIES 全都能通过 Python 的往返检查，所以没通过的不可能是库内配体。）
 
-> 📖 **教材对应**：Klabnik & Nichols《The Rust Programming Language》（中文社区译本《Rust 程序设计语言》）**第 11 章 “编写自动化测试”**（单元测试与集成测试、`tests/` 目录）和**第 16 章 “无畏并发”**（为什么 `rayon` 在只读元数据上做 `par_iter` 不会有数据竞争）。金标准（特征化）测试：Feathers《Working Effectively with Legacy Code》（Prentice Hall, 2004；中译本《修改代码的艺术》）中讲特征测试的一章。
+> 📖 **教材对应**：Klabnik & Nichols《The Rust Programming Language》（中文社区译本《Rust 程序设计语言》）**第 11 章 “编写自动化测试”**（单元测试与集成测试、`tests/` 目录）和**第 16 章 “无畏并发”**（为什么 `rayon` 在只读元数据上做 `par_iter` 不会有数据竞争）。金标准（特征）测试：Feathers《Working Effectively with Legacy Code》（Prentice Hall, 2004；中译本《修改代码的艺术》）中讲特征测试的一章。
 
 ## 7.4 自己复现一遍
 

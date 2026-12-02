@@ -97,7 +97,7 @@ Zeo++（Willems 等，*Microporous Mesoporous Mater.* **149**, 134 (2012)）用�
 x_scaled = (x − mean) / (std + eps),     eps = 1e-6
 ```
 
-打开 `src/egmof/desc2mof/data/std_all.csv` 会发现有 **27 列描述符的标准差恰好为 0**：全部深度 0 的差值 RAC（`D_*-*-0-all`，按定义为零，见 §2.1）、全部恒等性质的差值 RAC（`D_*-I-*`，因为 `1 − 1 = 0`），以及 `mc-I-0-all`（因为 §2.1 提到的平均，它恒等于 1）。对这些列，公式变成 `(x − mean) / 1e-6`：偏离 10⁻⁶ 就变成 1 个 z 分数。由此：
+打开 `src/egmof/desc2mof/data/std_all.csv` 会发现有 **27 列描述符的标准差恰好为 0**：全部深度 0 的差值 RAC（`D_*-*-0-all`，按定义为零，见 §2.1）、全部恒等性质的差值 RAC（`D_*-I-*`，因为 `1 − 1 = 0`），以及 `mc-I-0-all`（因为 §2.1 提到的平均，它恒等于 1）。对这些列，公式变成 `(x − mean) / 1e-6`：只要偏离 10⁻⁶，z 分数就等于 1。由此：
 
 * `eps` 不是装饰。没有它这些列就是 `0/0 = NaN`。
 * 任何重写都必须用*同一个*公式。最初的 Rust 引擎把 `std ≈ 0` 换成 1，又丢掉了 `eps`，于是在这 27 列上送给 Desc2MOF 的数和 Python 不同。修复见第 7 章；`egmof-rs/src/metadata.rs` 现在逐行注明每个公式对应 Python 的哪个 scaler。（Python 自己的 scaler 也不对称：`desc2mof.dataset.Scaler.decode` 乘的是不带 `eps` 的 `std`，而 `prop2desc.utils.Scaler.decode` 乘的是 `std + eps`。）

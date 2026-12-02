@@ -24,7 +24,7 @@
 
 **训练（教师强制）**：解码器输入是右移一位的真实序列（`[SOS] + seq`），标签是 `seq + [EOS]`（`CSVDataset.make_target_data`）。因果掩码（`torch.triu(..., diagonal=1)`）不让位置 `t` 偷看 `t+1…`。损失是忽略 `[PAD]` 的交叉熵（`Desc2MOF.training_step`）。主 README 指出，论文里额外的“组合损失”在配置里出现但代码中没有实现。
 
-> 📖 **教材对应**：Prince《Understanding Deep Learning》**第 12 章 “Transformers”**（自注意力与交叉注意力、编码器–解码器、掩码）；Bishop & Bishop《Deep Learning》**第 12 章 “Transformers”**；Zhang、Lipton、Li、Smola《动手学深度学习》（Dive into Deep Learning, CUP 2023）**第 10 章**（编码器–解码器、seq2seq、§10.8 束搜索）和**第 11 章“注意力机制与 Transformer”**；Jurafsky & Martin《Speech and Language Processing》（第 3 版草稿）机器翻译与编码器–解码器一章（各版草稿章号不同）。原始论文：Vaswani 等，NeurIPS 2017。
+> 📖 **教材对应**：Prince《Understanding Deep Learning》**第 12 章 “Transformers”**（自注意力与交叉注意力、编码器–解码器、掩码）；Bishop & Bishop《Deep Learning》**第 12 章 “Transformers”**；Zhang、Lipton、Li、Smola《Dive into Deep Learning》（CUP 2023 印刷版，在线版 en-v2.d2l.ai）**第 10 章**（编码器–解码器、seq2seq、§10.8 束搜索）和**第 11 章 “Attention Mechanisms and Transformers”**；中文版《动手学深度学习》（第 2 版，zh.d2l.ai）章节号不同，对应**第 9 章 “现代循环神经网络”**（§9.6–9.7 编码器-解码器与 seq2seq，§9.8 束搜索）和**第 10 章 “注意力机制”**（§10.7 Transformer）；Jurafsky & Martin《Speech and Language Processing》（第 3 版草稿）机器翻译与编码器–解码器一章（各版草稿章号不同）。原始论文：Vaswani 等，NeurIPS 2017。
 
 ## 4.2 为什么用 SELFIES
 
@@ -60,7 +60,7 @@ EGMOF 的 SELFIES 字母表有 30 个符号（`selfies.txt`），包括表示连
 
 **温度**：搜索按 `log_softmax(logits / T)` 排名。`T > 1` 让分布变平（束更多样），`T < 1` 让分布更尖。对束搜索（不同于随机采样）而言，`T` 只改变各步分数怎么累加，所以影响比想象中温和。
 
-> 📖 **教材对应**：束搜索与长度归一化见《动手学深度学习》**§10.8 “束搜索”**；Jurafsky & Martin 机器翻译一章（束搜索、长度归一化）。GNMT：Wu 等，arXiv:1609.08144（2016），第 7 节。
+> 📖 **教材对应**：束搜索与长度归一化见中文版《动手学深度学习》**§9.8 “束搜索”**（英文 CUP 2023 版为 §10.8 “Beam Search”）；Jurafsky & Martin 机器翻译一章（束搜索、长度归一化）。GNMT：Wu 等，arXiv:1609.08144（2016），第 7 节。
 
 ## 4.4 两个值得知道的实现细节
 

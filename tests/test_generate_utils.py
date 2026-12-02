@@ -5,6 +5,8 @@ from types import SimpleNamespace
 
 import pytest
 
+pytest.importorskip("rdkit", reason="egmof.builder needs RDKit")
+
 from egmof.builder import make_bbs
 from egmof.descriptors import get_all_descriptors as gad
 
@@ -45,6 +47,8 @@ def test_make_bb_mocked(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None
 
 
 def test_cif_to_zeo_stages_in_workdir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    if not hasattr(gad, "cif_to_zeo"):
+        pytest.skip("get_all_descriptors needs molSimplify and pymatgen")
     cif_dir = tmp_path / "cifs"
     work_dir = tmp_path / "work"
     cif_dir.mkdir()
@@ -56,7 +60,9 @@ def test_cif_to_zeo_stages_in_workdir(tmp_path: Path, monkeypatch: pytest.Monkey
         assert staged.parent == work_dir.resolve()
         if "-sa" in cmd:
             staged.with_suffix(".sa").write_text(
-                "@ sample.sa Unitcell_volume: 1000.0 Density: 1.2 ASA_A^2: 250.0\n",
+                "@ sample.sa Unitcell_volume: 1000.0   Density: 1.2   ASA_A^2: 250.0 "
+                "ASA_m^2/cm^3: 2500.0 ASA_m^2/g: 2083.33 NASA_A^2: 0 NASA_m^2/cm^3: 0 "
+                "NASA_m^2/g: 0\n",
                 encoding="utf-8",
             )
         elif "-vol" in cmd:
@@ -75,7 +81,8 @@ def test_cif_to_zeo_stages_in_workdir(tmp_path: Path, monkeypatch: pytest.Monkey
 
     sa, pv, res = gad.cif_to_zeo(str(cif_path), "network", str(work_dir))
 
-    assert sa["sample"]["sa"] == "250.0"
+    # sa is the accessible surface area per volume (m^2/cm^3), not the per-cell ASA_A^2.
+    assert sa["sample"]["sa"] == "2500.0"
     assert pv["sample"]["vf"] == "0.45"
     assert res["sample"]["di"] == "10.0"
     assert not (cif_dir / "sample.sa").exists()

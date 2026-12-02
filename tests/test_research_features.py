@@ -67,7 +67,6 @@ from egmof.generate import sk_predict
 from egmof.train import train_sk_model
 from egmof.utils import _load_sk_scaler
 
-
 DESCRIPTOR_JSON = (
     Path(__file__).resolve().parents[1] / "src" / "egmof" / "data" / "descriptor_name.json"
 )

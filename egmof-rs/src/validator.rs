@@ -27,7 +27,8 @@ use rayon::prelude::*;
 use crate::metadata::Metadata;
 
 /// Why a sequence failed [`check`]. Mirrors the `log_list` reasons of the Python `is_valid`,
-/// except [`Invalid::NonSelfiesToken`], which Python reports as a SELFIES decoding error.
+/// except [`Invalid::NonSelfiesToken`], which Python reports as a SELFIES error (a decoding
+/// error, or a failed round trip when the token follows a branch or ring symbol).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Invalid {
     Empty,

@@ -9,7 +9,7 @@
 - **Zero Python Runtime**: Single compiled binary (`egmof-rs.exe` / `egmof-rs`) reading exported ONNX graphs and `metadata.json`.
 - **DDPM & Fast DDIM Samplers**: Exact 1,000-step DDPM ancestral sampling (same update as `Prop2Desc.sample`) and deterministic DDIM on exactly `--steps` evenly spaced timesteps (`--sampler ddim --steps 50`).
 - **Python-parity Beam Search**: Runs `desc2mof_encoder.onnx` once per batch and iterates `desc2mof_decoder.onnx` on the beams that are still alive, with EOS locking and an optional GNMT length penalty (`--length-penalty`, off by default as in Python).
-- **Parallel Grammar Check**: `rayon`-accelerated `is_valid` with the same failure reasons as Python (`egmof-rs validate` prints them; the one exception is a non-SELFIES token inside a linker, which Python reports as a SELFIES decoding error), plus detection of *novel* SELFIES linkers.
+- **Parallel Grammar Check**: `rayon`-accelerated `is_valid` with the same failure reasons as Python (`egmof-rs validate` prints them; the one exception is a non-SELFIES token inside a linker, which Python reports as a SELFIES error: usually the decoder raises, and when the token follows a branch or ring symbol the round trip fails instead), plus detection of *novel* SELFIES linkers.
 - **Hardware Acceleration**: Windows **DirectML GPU** (`--device dml` / `--device auto`) with automatic CPU fallback (`--device cpu`). On macOS and Linux, DirectML is disabled at compile time and `--device auto` uses CPU (`--device dml` warns once and falls back to CPU).
 - **Workbench Integration**: Can be invoked as a subprocess backend from `zao-workbench` (the output CSV keeps its `filename,wmse,pred_value` schema).
 
@@ -57,6 +57,8 @@ cargo build --release
 ./target/release/egmof-rs validate --models-dir models --input t.json  # grammar check, no models
 ```
 
+`validate` reads sequences in egmof-rs beam format: a leading `[SOS]` (id 1) is dropped. Python's `generate_beam` output has it removed already, so prepend `1` to those sequences before checking them.
+
 | `generate` flag | Default | Meaning |
 | --- | --- | --- |
 | `--target` | 25.0 | property value to condition on |
@@ -92,7 +94,7 @@ The binary is linked dynamically, so `LD_LIBRARY_PATH=$CAPI` must also be set wh
 | Test | What it compares | Where |
 | --- | --- | --- |
 | Grammar | `validator::check` / `decode_token2mof` vs. Python `is_valid` / `decode_token2mof` on 433 sequences (40 MOFs assembled at random from the real topology and building-block library, 391 corruptions of them of 11 kinds, and 2 edge cases: empty and topology-only), including the exact failure-reason strings (except for a non-SELFIES token inside a linker, where only the verdict is compared) | `tests/grammar.rs`, `tests/data/grammar_golden.json` |
-| Beam search | `beam::generate_beam` through ONNX Runtime vs. PyTorch `Decoder.generate_beam` on a tiny random Desc2MOF: **155 beams in 8 configurations** (beam widths 1–5, temperature 1.0–1.7, GNMT α = 0 / 0.6 / 1.0 / 2.0, a run capped by `max_len`, and a decoder biased so that live beams emit `[PAD]`) must match token for token; ten planted bugs (length, memory, cache, `[PAD]` handling, …) each make it fail | `tests/parity.rs`, fixtures from `tests/parity/make_fixtures.py onnx` |
+| Beam search | `beam::generate_beam` through ONNX Runtime vs. PyTorch `Decoder.generate_beam` on a tiny random Desc2MOF: **155 beams in 8 configurations** (beam widths 1–5, temperature 1.0–1.7, GNMT α = 0 / 0.6 / 2.0, a run capped by `max_len`, and a decoder biased so that live beams emit `[PAD]`) must match token for token; ten planted bugs (length, memory, cache, `[PAD]` handling, …) each make it fail | `tests/parity.rs`, fixtures from `tests/parity/make_fixtures.py onnx` |
 | Smoke run | `inspect` + `generate` (DDIM and DDPM) on the same tiny exported models; checks only that every stage runs (random weights give no grammar-valid MOFs and the fixtures have no `rf_model.onnx`) | CI job `parity` |
 | Unit | schedules (incl. DDIM recovering `x0` from oracle noise), scaler `eps` placement (incl. the desc2mof encode/decode hops), GNMT formula, beam selection and the pass rule | `src/*.rs` |
 
@@ -111,7 +113,7 @@ The golden files are produced **by the original Python functions**, not by a re-
 | Scaler `eps` | dropped; `std ≈ 0` replaced by 1 | `(x − mean)/(std + 1e-6)` exactly where Python uses it | 27 descriptor columns have std = 0, so the inputs to Desc2MOF differed on those columns |
 | MOF names | raw SELFIES printed for library linkers | mapped back through `selfies2bb` (`pcu+N101+E1`) | 36 of 40 golden library MOFs contain a SELFIES linker |
 | DDIM schedule | `steps + 1` network calls | exactly `steps`, from `T` to 1 | `--steps 50` now means 50 |
-| `[PAD]` emitted by a live beam | decoder output read at the last position; exported decoder did not mask `[PAD]` keys | read at the last non-`[PAD]` position and `[PAD]` keys masked, as in Python's `next_logits` | rare with trained weights, but the beams diverged from Python after it. **Re-export the decoder** with the new `scripts/export_onnx.py` |
+| `[PAD]` emitted by a live beam | decoder output read at the last position; exported decoder did not mask `[PAD]` keys | read at index (number of non-`[PAD]` tokens − 1) and `[PAD]` keys masked, as in Python's `next_logits` (once a `[PAD]` sits inside the row, that index is not the rightmost non-`[PAD]` position) | rare with trained weights, but the beams diverged from Python after it. **Re-export the decoder** with the new `scripts/export_onnx.py` |
 | Beam search cost | decoder run on all beams, memory copied every step | only live beams, memory re-gathered only when that set changes | finished beams no longer cost decoder time |
 | Robustness | silent wrong results on bad input | checks for empty runs, `topk > vocab`, `max_len > 512`, non-standard scalers, mismatched metadata lengths | readable errors instead of panics |
 | CLI | `generate` | + `inspect`, `validate`, `--hit-window`; summary shows grammar-valid beams and novel linkers; property name/unit from metadata | |

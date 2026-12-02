@@ -244,3 +244,16 @@ output/
 !/egmof-rs/tests/**/test*
 /tests/**/__pycache__/
 /egmof-rs/tests/**/__pycache__/
+# ...but binaries stay ignored there even when their names start with test.
+/tests/**/*.ckpt
+/tests/**/*.so
+/tests/**/*.onnx
+/tests/**/*.onnx.data
+/tests/**/*.pkl
+/tests/**/*.pickle
+/egmof-rs/tests/**/*.ckpt
+/egmof-rs/tests/**/*.so
+/egmof-rs/tests/**/*.onnx
+/egmof-rs/tests/**/*.onnx.data
+/egmof-rs/tests/**/*.pkl
+/egmof-rs/tests/**/*.pickle

@@ -101,6 +101,8 @@ You can reproduce the verdicts with the Rust CLI, which prints the same failure 
 egmof-rs validate --models-dir models --input my_tokens.json
 ```
 
+(`my_tokens.json` holds a list of token-id lists. Start each one with `[SOS]` = 1, as Rust beams do; for output of Python's `generate_beam`, which has its `[SOS]` removed, prepend the 1 yourself.)
+
 ## 1.6 Why this representation is clever (and what it cannot do)
 
 * **Validity for free.** A 3-D generator must learn bond lengths, angles and periodicity. A name generator only has to satisfy the CN rule above; PORMAKE does the geometry.

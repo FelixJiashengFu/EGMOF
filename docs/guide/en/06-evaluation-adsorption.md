@@ -16,7 +16,7 @@ The paper's results are summarised figure by figure in the main README (section 
 
 Gas molecules near a solid surface feel an attractive potential (van der Waals dispersion, plus electrostatics for polar gases). At equilibrium more molecules sit in the pores than in the same volume of bulk gas; the excess is **adsorption**. For H₂ the interaction is weak (a few kJ mol⁻¹), so useful amounts adsorb only at cryogenic temperature (77 K, liquid nitrogen) and moderate pressure. *Volumetric* uptake (g of H₂ per L of crystal) is what matters for a tank, which is why density (Chapter 2) converts between per-gram and per-litre numbers.
 
-Simple isotherm models (Langmuir: monolayer, independent sites) give intuition: uptake rises with pressure and saturates when sites fill. MOFs with high void fraction and surface area have more "sites", which is why `vf` and `sa` dominate the H₂ feature importances (Chapter 5).
+Simple isotherm models (Langmuir: monolayer, independent sites) give intuition: uptake rises with pressure and saturates when sites fill. MOFs with high void fraction and surface area per volume have more "sites", which is why `vf` and `sa` dominate the H₂ feature importances (Chapter 5).
 
 > 📖 **Textbook link.** Atkins & de Paula, *Physical Chemistry*, the chapter on processes at solid surfaces (adsorption isotherms; chapter number depends on the edition). Rouquerol *et al.*, *Adsorption by Powders and Porous Solids* (2nd ed., 2014), introductory chapters on physisorption. Ruthven, *Principles of Adsorption and Adsorption Processes* (Wiley, 1984).
 

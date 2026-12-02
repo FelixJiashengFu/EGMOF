@@ -273,8 +273,9 @@ def make_onnx(out_dir: Path, seed: int = 0) -> None:
         # lengths (exercises EOS locking and, with GNMT, the length penalty).
         dec.output_head.bias[ds.EOS_TOKEN] += argmax_shift(dec, ds.EOS_TOKEN, 0.04)
         # A second decoder, identical except that [PAD] is the arg-max in ~10% of states, so
-        # that live beams emit [PAD]. Exercises the PAD key mask and the "last non-PAD
-        # position" read of Python's next_logits, which a trained model rarely reaches.
+        # that live beams emit [PAD]. Exercises the PAD key mask and the read of Python's
+        # next_logits at index (number of non-PAD tokens - 1), which is not the rightmost
+        # non-PAD position once a PAD sits mid-row; a trained model rarely gets there.
         dec_pad = copy.deepcopy(dec).eval()
         dec_pad.output_head.bias[ds.PAD_TOKEN] += argmax_shift(dec_pad, ds.PAD_TOKEN, 0.10)
 

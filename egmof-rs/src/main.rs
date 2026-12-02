@@ -97,7 +97,9 @@ enum Commands {
         models_dir: PathBuf,
     },
     /// Check token sequences against the MOF grammar, without running any model.
-    /// Input: a JSON array of integer arrays, e.g. [[1, 5, 1880, 40, 3, 2], ...]
+    /// Input: a JSON array of integer arrays in egmof-rs beam format, e.g. [[1, 5, 1880, 40, 3, 2], ...].
+    /// A leading [SOS]=1 is dropped; Python's generate_beam output has it removed already,
+    /// so prepend 1 to such sequences (else a generated [SOS] in front would be dropped too).
     Validate {
         /// Directory containing metadata.json
         #[arg(long, default_value = "models")]

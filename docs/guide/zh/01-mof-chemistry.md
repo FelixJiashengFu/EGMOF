@@ -101,6 +101,8 @@ Desc2MOF 不直接写名字，而是写 **token**（`src/egmof/desc2mof/dataset.
 egmof-rs validate --models-dir models --input my_tokens.json
 ```
 
+（`my_tokens.json` 里是若干个 token id 列表。像 Rust 的束一样，每个列表以 `[SOS]` = 1 开头；Python `generate_beam` 的输出已经去掉了 `[SOS]`，需要自己在开头补上 1。）
+
 ## 1.6 这种表示妙在哪（以及它做不到什么）
 
 * **有效性几乎白送**：直接生成三维结构要学会键长、键角和周期性；生成名字只需满足上面的 CN 规则，几何交给 PORMAKE。

@@ -38,7 +38,7 @@ For a target descriptor `x` and a beam's re-encoded descriptor `x̂` (both in th
 WMSE(x, x̂) = Σ_d w_d (x̂_d − x_d)² / Σ_d w_d
 ```
 
-The weights `w_d` are the **feature importances of a random forest** trained to predict the target property from descriptors. So the distance cares most about the descriptors that matter for *this* property. For the H₂ task (`config/h2uptake/18463.yaml`) the void fraction `vf` alone carries **0.80** of the total weight and the surface area `sa` another **0.08**; the 27 constant RAC columns (Chapter 2) get exactly 0. In practice WMSE for H₂ is "does the beam have the requested porosity". Dividing by `Σ w_d` makes the number comparable across tasks; the default acceptance threshold is `wmse < 0.5` (in units of squared standard deviations).
+The weights `w_d` are the **feature importances of a random forest** trained to predict the target property from descriptors. So the distance cares most about the descriptors that matter for *this* property. For the H₂ task (`config/h2uptake/18463.yaml`) the void fraction `vf` alone carries **0.80** of the total weight and the surface area per volume `sa` another **0.08**; the 27 constant RAC columns (Chapter 2) get exactly 0. In practice WMSE for H₂ is "does the beam have the requested porosity". Dividing by `Σ w_d` makes the number comparable across tasks; the default acceptance threshold is `wmse < 0.5` (in units of squared standard deviations).
 
 **Selection rule** (`run_mof2desc_and_select` in `generate.py`, `select_beam` in `egmof-rs/src/wmse.rs`):
 

@@ -38,6 +38,13 @@ def test_sa_is_per_volume_and_not_confused_with_nasa() -> None:
     assert zeo_field(SA_LINE, "NASA_m^2/cm^3") == "0"
 
 
+def test_field_name_must_match_whole_word() -> None:
+    # NASA before ASA: a plain substring search would return NASA's value.
+    assert zeo_field("@ x.sa NASA_m^2/cm^3: 0 ASA_m^2/cm^3: 1976.4", "ASA_m^2/cm^3") == "1976.4"
+    with pytest.raises(KeyError, match="ASA_m"):
+        zeo_field("@ x.sa NASA_m^2/cm^3: 0", "ASA_m^2/cm^3")
+
+
 def test_missing_field_raises_key_error() -> None:
     with pytest.raises(KeyError, match="ASA_m"):
         zeo_field("@ x.sa Unitcell_volume: 1.0", "ASA_m^2/cm^3")
@@ -51,3 +58,16 @@ def test_training_sa_is_intensive() -> None:
     assert cv_sa < 0.5 < cv_cell, (cv_sa, cv_cell)
     # Typical volumetric surface areas of porous frameworks are 10^3 m^2/cm^3.
     assert 500 < mean["sa"] < 3000
+
+
+def test_real_zeo_files_give_per_volume_sa_in_training_range() -> None:
+    """The .sa files shipped with the builder examples are real Zeo++ output."""
+    files = sorted((ROOT / "src" / "egmof" / "builder" / "examples" / "cifs").glob("*.sa"))
+    assert files
+    mean, std = _stats("mean_all.csv"), _stats("std_all.csv")
+    for path in files:
+        line = next(ln for ln in path.read_text().splitlines() if "ASA_A^2:" in ln)
+        parsed = parse_sa_line(line)
+        sa, cell = float(parsed["sa"]), float(parsed["cv"])
+        assert sa == pytest.approx(float(zeo_field(line, "ASA_A^2")) / cell * 1e4, rel=1e-3), path.name
+        assert abs(sa - mean["sa"]) < 3 * std["sa"], (path.name, sa)

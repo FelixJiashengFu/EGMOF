@@ -9,7 +9,7 @@
 - **零 Python 运行时**：一个编译好的二进制，读取导出的 ONNX 图和 `metadata.json`。
 - **DDPM 与快速 DDIM 采样**：1,000 步 DDPM 祖先采样（更新公式与 `Prop2Desc.sample` 相同），以及在恰好 `--steps` 个均匀时间步上的确定性 DDIM。
 - **与 Python 一致的束搜索**：每批只跑一次编码器，解码器只喂还没结束的束；EOS 锁定；GNMT 长度惩罚可选（`--length-penalty`，默认关闭，与 Python 相同）。
-- **并行语法检查**：`rayon` 加速的 `is_valid`，失败原因字符串与 Python 相同（`egmof-rs validate` 可直接打印；唯一例外是配体片段里混入非 SELFIES token，Python 报的是 SELFIES 解码错误），并标记“库外新配体”。
+- **并行语法检查**：`rayon` 加速的 `is_valid`，失败原因字符串与 Python 相同（`egmof-rs validate` 可直接打印；唯一例外是配体片段里混入非 SELFIES token，Python 报的是 SELFIES 错误：通常是解码器报错，若该 token 紧跟在分支或成环符号之后，则是往返检查失败），并标记“库外新配体”。
 - **硬件加速**：Windows 上可用 **DirectML GPU**（`--device dml` / `--device auto`），失败自动回落 CPU；macOS 与 Linux 编译期关闭 DirectML。
 - **工作台集成**：可作为 `zao-workbench` 的子进程后端，输出 CSV 仍是 `filename,wmse,pred_value` 三列。
 
@@ -37,6 +37,8 @@ cargo build --release
 ./target/release/egmof-rs validate --models-dir models --input t.json  # 只做语法检查，不跑模型
 ```
 
+`validate` 按 egmof-rs 束的格式读序列：开头的 `[SOS]`（id 1）会被去掉。Python `generate_beam` 的输出已经去掉了它，检查前请在这些序列开头补上 `1`。
+
 | `generate` 参数 | 默认值 | 含义 |
 | --- | --- | --- |
 | `--max-len` | **512** | 最多生成多少个 token（Python 默认值，上限 512） |
@@ -44,14 +46,14 @@ cargo build --release
 | `--hit-window` | prop2desc 的 `target_std` | 汇总里命中率窗口的半宽 |
 | 其余 | 同英文版表格 | `--target`、`--num-samples`、`--sampler/--steps`、`--topk`、`--temperature`、`--wmse-target`、`--device`、`--seed` |
 
-**连不上 ONNX Runtime 下载源时**：用 Python 包 `onnxruntime`（需 ≥ 1.31）自带的动态库链接，命令见英文版第 2 节。三个环境变量（`ORT_LIB_LOCATION`、`ORT_PREFER_DYNAMIC_LINK=1`、`LD_LIBRARY_PATH`）要 `export`，之后每次 `cargo` 命令和运行 `./target/release/egmof-rs` 时都要在；`cargo test` 不会启动 ONNX Runtime，请用一次简短的 `generate` 检查环境。
+**连不上 ONNX Runtime 下载源时**：用 Python 包 `onnxruntime`（需 ≥ 1.31）自带的动态库链接，命令见英文版第 2 节。三个环境变量（`ORT_LIB_LOCATION`、`ORT_PREFER_DYNAMIC_LINK=1`、`LD_LIBRARY_PATH`）要 `export`，之后每次 `cargo` 命令和运行 `./target/release/egmof-rs` 时都要在；只有设置了 `EGMOF_PARITY_DIR` 时 `cargo test` 才会启动 ONNX Runtime（`--help` / `inspect` 从不启动），所以请用一次简短的 `generate` 检查环境：ONNX Runtime 低于 1.31 时会在这一步报错 “The requested API version [31] is not available”。
 
 ## 3. 怎样保证与 Python 一致
 
 | 测试 | 比较内容 | 位置 |
 | --- | --- | --- |
 | 语法 | Rust `check` / `decode_token2mof` 与 Python `is_valid` / `decode_token2mof`，433 条序列（40 个用真实拓扑与构筑块库随机组装的 MOF、对它们的 11 类人为破坏共 391 条，以及空序列和只有拓扑两个边界情况），连失败原因字符串都要一致（配体片段里混入非 SELFIES token 时只比较判定） | `tests/grammar.rs` |
-| 束搜索 | Rust 经 ONNX Runtime 的束搜索 vs PyTorch `Decoder.generate_beam`（随机初始化的小模型）：**8 种配置共 155 条束**逐 token 一致（束宽 1–5、温度 1.0–1.7、α = 0 / 0.6 / 1.0 / 2.0、被 `max_len` 截断的情形，以及一个偏向 `[PAD]`、让存活束输出 `[PAD]` 的解码器）；故意植入的 10 种 bug（长度、记忆、缓存、`[PAD]` 处理等）每一种都会让它失败 | `tests/parity.rs` |
+| 束搜索 | Rust 经 ONNX Runtime 的束搜索 vs PyTorch `Decoder.generate_beam`（随机初始化的小模型）：**8 种配置共 155 条束**逐 token 一致（束宽 1–5、温度 1.0–1.7、α = 0 / 0.6 / 2.0、被 `max_len` 截断的情形，以及一个偏向 `[PAD]`、让存活束输出 `[PAD]` 的解码器）；故意植入的 10 种 bug（长度、记忆、缓存、`[PAD]` 处理等）每一种都会让它失败 | `tests/parity.rs` |
 | 冒烟测试 | 同一套小模型上跑 `inspect` 与 `generate`（DDIM 和 DDPM）；只检查每个阶段都能跑通（随机权重生成不出语法有效的 MOF，测试数据里也没有 `rf_model.onnx`） | CI 的 `parity` 任务 |
 | 单元测试 | 噪声调度（含 DDIM 用真实噪声还原 `x0`）、scaler 的 `eps` 位置（含 desc2mof 编码/解码两步）、GNMT 公式、选束与通过规则 | `src/*.rs` |
 
@@ -68,7 +70,7 @@ cargo build --release
 | scaler 的 `eps` | 丢掉了，`std≈0` 时改成除以 1 | 与 Python 逐处一致：`(x − mean)/(std + 1e-6)` | 有 27 列描述符标准差恰为 0，这些列送进 Desc2MOF 的数完全不同 |
 | MOF 名称 | 库内配体直接打印 SELFIES | 经 `selfies2bb` 还原为 `pcu+N101+E1` | 40 个金标准库内 MOF 里 36 个含 SELFIES 配体 |
 | DDIM 步数 | 实际调用网络 `steps + 1` 次 | 恰好 `steps` 次 | `--steps 50` 就是 50 步 |
-| 存活束输出 `[PAD]` | 在最后一个位置读解码器输出；导出的解码器不屏蔽 `[PAD]` 键 | 与 Python 的 `next_logits` 一样：在最后一个非 `[PAD]` 位置读输出，并屏蔽 `[PAD]` 键 | 训练好的模型很少遇到，但一旦出现，束就和 Python 分叉。**请用新的 `scripts/export_onnx.py` 重新导出解码器** |
+| 存活束输出 `[PAD]` | 在最后一个位置读解码器输出；导出的解码器不屏蔽 `[PAD]` 键 | 与 Python 的 `next_logits` 一样：在下标（非 `[PAD]` token 个数 − 1）处读输出，并屏蔽 `[PAD]` 键（行内出现 `[PAD]` 后，这个下标并不是最右边的非 `[PAD]` 位置） | 训练好的模型很少遇到，但一旦出现，束就和 Python 分叉。**请用新的 `scripts/export_onnx.py` 重新导出解码器** |
 | 束搜索开销 | 每步对所有束跑解码器并复制记忆张量 | 只跑存活束，存活集合不变就不重新拷贝 | 结束的束不再浪费算力 |
 | 健壮性 | 输入异常时静默出错 | 检查空运行、`topk` 过大、`max_len > 512`、非 standard scaler、metadata 长度不匹配 | 报清楚的错误 |
 | 命令行 | 只有 `generate` | 新增 `inspect`、`validate`、`--hit-window`；汇总显示语法有效的束与新配体数；性质名称/单位取自 metadata | |

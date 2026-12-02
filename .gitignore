@@ -239,8 +239,8 @@ output/
 
 # The `test*` pattern above is meant for scratch files; keep the real test suites.
 !/tests/
-!/tests/**
+!/tests/**/test*
 !/egmof-rs/tests/
-!/egmof-rs/tests/**
+!/egmof-rs/tests/**/test*
 /tests/**/__pycache__/
 /egmof-rs/tests/**/__pycache__/

@@ -9,7 +9,7 @@
 - **Zero Python Runtime**: Single compiled binary (`egmof-rs.exe` / `egmof-rs`) reading exported ONNX graphs and `metadata.json`.
 - **DDPM & Fast DDIM Samplers**: Exact 1,000-step DDPM ancestral sampling (same update as `Prop2Desc.sample`) and deterministic DDIM on exactly `--steps` evenly spaced timesteps (`--sampler ddim --steps 50`).
 - **Python-parity Beam Search**: Runs `desc2mof_encoder.onnx` once per batch and iterates `desc2mof_decoder.onnx` on the beams that are still alive, with EOS locking and an optional GNMT length penalty (`--length-penalty`, off by default as in Python).
-- **Parallel Grammar Check**: `rayon`-accelerated `is_valid` with the same failure reasons as Python (`egmof-rs validate` prints them), plus detection of *novel* SELFIES linkers.
+- **Parallel Grammar Check**: `rayon`-accelerated `is_valid` with the same failure reasons as Python (`egmof-rs validate` prints them; the one exception is a non-SELFIES token inside a linker, which Python reports as a SELFIES decoding error), plus detection of *novel* SELFIES linkers.
 - **Hardware Acceleration**: Windows **DirectML GPU** (`--device dml` / `--device auto`) with automatic CPU fallback (`--device cpu`). On macOS and Linux, DirectML is disabled at compile time and `--device auto` uses CPU (`--device dml` warns once and falls back to CPU).
 - **Workbench Integration**: Can be invoked as a subprocess backend from `zao-workbench` (the output CSV keeps its `filename,wmse,pred_value` schema).
 
@@ -23,7 +23,8 @@ Using the Python virtual environment in the repository root:
 # 1. Download H2 uptake (18463) checkpoints (~174 MB via Zenodo HTTP Range)
 python scripts/download_task_ckpt.py
 
-# 2. Export ONNX models + metadata.json and verify numerical parity (max |diff| <= 1e-2)
+# 2. Export ONNX models + metadata.json. Every run re-exports and overwrites all files;
+#    the neural-network graphs are checked against PyTorch (max |diff| <= 1e-2), the RF difference is only printed
 python scripts/export_onnx.py
 # other tasks: python scripts/export_onnx.py --help  (checkpoint, config, RF, property name/unit, output dir)
 ```
@@ -36,7 +37,7 @@ This generates `egmof-rs/models/`:
 - `rf_model.onnx` (63.98 MB, optional Random Forest property predictor)
 - `metadata.json` (vocabulary, `topo_cn_dict`, `bb_cn_dict`, `selfies2bb`, scalers incl. `eps`, feature importances, property name/unit)
 
-Metadata written by older versions of the export script still loads: missing `eps` fields default to `1e-6`, and `selfies2bb` is rebuilt from `bb2selfies` (re-export to get the exact Python mapping, since two library building blocks share one SELFIES string).
+Metadata written by older versions of the export script still loads: missing `eps` fields default to `1e-6`, and `selfies2bb` is rebuilt from `bb2selfies`. Two SELFIES strings are each shared by two building blocks (E12/E36 and E23/E24); inverting in sorted order keeps the later name (E36, E24), which is exactly what Python's `selfies2bb.pkl` holds.
 
 ---
 
@@ -87,14 +88,14 @@ ORT_LIB_LOCATION=$CAPI ORT_PREFER_DYNAMIC_LINK=1 LD_LIBRARY_PATH=$CAPI cargo tes
 
 | Test | What it compares | Where |
 | --- | --- | --- |
-| Grammar | `validator::check` / `decode_token2mof` vs. Python `is_valid` / `decode_token2mof` on 319 sequences (40 real library MOFs + 8 kinds of corruption), including the exact failure-reason strings | `tests/grammar.rs`, `tests/data/grammar_golden.json` |
+| Grammar | `validator::check` / `decode_token2mof` vs. Python `is_valid` / `decode_token2mof` on 433 sequences (40 real library MOFs + 11 kinds of corruption), including the exact failure-reason strings (except for a non-SELFIES token inside a linker, where only the verdict is compared) | `tests/grammar.rs`, `tests/data/grammar_golden.json` |
 | Beam search | `beam::generate_beam` through ONNX Runtime vs. PyTorch `Decoder.generate_beam` on a tiny random Desc2MOF: **155 beams in 8 configurations** (beam widths 1–5, temperature 1.0–1.7, GNMT α = 0 / 0.6 / 1.0 / 2.0, a run capped by `max_len`, and a decoder biased so that live beams emit `[PAD]`) must match token for token; ten planted bugs (length, memory, cache, `[PAD]` handling, …) each make it fail | `tests/parity.rs`, fixtures from `tests/parity/make_fixtures.py onnx` |
 | Smoke run | `inspect` + `generate` (DDIM and DDPM) on the same tiny exported models; checks only that every stage runs (random weights give no grammar-valid MOFs and the fixtures have no `rf_model.onnx`) | CI job `parity` |
 | Unit | schedules (incl. DDIM recovering `x0` from oracle noise), scaler `eps` placement (incl. the desc2mof encode/decode hops), GNMT formula, beam selection and the pass rule | `src/*.rs` |
 
 The golden files are produced **by the original Python functions**, not by a re-implementation. CI regenerates the grammar file and fails if it differs from the committed one.
 
-**One documented difference:** for a multi-token SELFIES segment Python also requires the round trip `selfies.encoder(selfies.decoder(s)) == s`. Rust does not ship a SELFIES implementation; instead it requires every token of the segment to be a SELFIES symbol and reports linkers that are not in the library as `novel` (summary line in `generate`, column in `validate`). The grammar test asserts that every sequence on which the two disagree is flagged this way.
+**One documented difference:** for a multi-token SELFIES segment Python also requires the round trip `selfies.encoder(selfies.decoder(s)) == s`. Rust does not ship a SELFIES implementation; instead it requires every token of the segment to be a SELFIES symbol and reports linkers that are not in the library as `novel` (summary line in `generate`, column in `validate`). All 248 library SELFIES pass Python's round trip, so a sequence that Rust accepts and Python rejects always contains a novel linker; the grammar test checks this on its 433 sequences.
 
 ---
 

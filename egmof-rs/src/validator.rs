@@ -16,8 +16,9 @@
 //! SELFIES segment `s` to satisfy `selfies.encoder(selfies.decoder(s)) == s`. Doing that in
 //! Rust would need a full SELFIES/SMILES implementation, so Rust instead requires every token
 //! of such a segment to lie in the SELFIES id range, and reports segments whose SELFIES string
-//! is not in the training library as *novel linkers* (see [`novel_linker_count`]). Those are
-//! exactly the cases where the round-trip check could still reject a sequence.
+//! is not in the training library as *novel linkers* (see [`novel_linker_count`]). Every
+//! library SELFIES passes Python's round trip, so a sequence that Rust accepts and Python
+//! rejects always contains a novel linker; the grammar golden test checks this on its cases.
 
 use std::fmt;
 
@@ -25,7 +26,8 @@ use rayon::prelude::*;
 
 use crate::metadata::Metadata;
 
-/// Why a sequence failed [`check`]. Mirrors the `log_list` reasons of the Python `is_valid`.
+/// Why a sequence failed [`check`]. Mirrors the `log_list` reasons of the Python `is_valid`,
+/// except [`Invalid::NonSelfiesToken`], which Python reports as a SELFIES decoding error.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Invalid {
     Empty,
@@ -80,13 +82,15 @@ impl fmt::Display for Invalid {
     }
 }
 
-/// Drop `[SOS]`, `[EOS]` and `[PAD]` wherever they occur (Python drops EOS/PAD; Rust
-/// sequences additionally still carry the leading SOS).
+/// Drop `[EOS]` and `[PAD]` wherever they occur, like Python. Rust beams also carry a leading
+/// `[SOS]`, which Python's `generate_beam` strips before `is_valid`; only that one is dropped.
+/// A later `[SOS]` (a beam can emit it) is an ordinary token and fails the grammar, as in Python.
 fn body_tokens<'a>(seq: &'a [i64], meta: &'a Metadata) -> impl Iterator<Item = i64> + 'a {
     let st = &meta.special_tokens;
+    let seq = seq.strip_prefix(&[st.sos][..]).unwrap_or(seq);
     seq.iter()
         .copied()
-        .filter(move |&t| t != st.sos && t != st.eos && t != st.pad)
+        .filter(move |&t| t != st.eos && t != st.pad)
 }
 
 /// Split the post-topology body at `[SEP]`, remove CN tokens, drop empty segments.
@@ -162,9 +166,11 @@ pub fn is_valid(seq: &[i64], meta: &Metadata) -> bool {
 /// building-block name.
 pub fn decode_token2mof(seq: &[i64], meta: &Metadata) -> String {
     let st = &meta.special_tokens;
+    // As in `body_tokens`: only the leading [SOS] of a Rust beam is not part of the name.
+    let seq = seq.strip_prefix(&[st.sos][..]).unwrap_or(seq);
     let mut joined = String::new();
     for &tok in seq {
-        if tok == st.sep || tok == st.eos || tok == st.pad || tok == st.sos {
+        if tok == st.sep || tok == st.eos || tok == st.pad {
             continue;
         }
         if meta.ranges.is_cn(tok) {

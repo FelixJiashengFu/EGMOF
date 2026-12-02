@@ -459,6 +459,16 @@ fn validate(meta: &Metadata, input: &Path) -> Result<()> {
         std::fs::read_to_string(input).with_context(|| format!("reading {}", input.display()))?;
     let seqs: Vec<Vec<i64>> =
         serde_json::from_str(&raw).context("input must be a JSON array of integer arrays")?;
+    // Python's decode_token2mof raises KeyError on an unknown id; refuse such input up front
+    // rather than print a name that silently skips the bad token.
+    for (i, s) in seqs.iter().enumerate() {
+        if let Some(&t) = s.iter().find(|&&t| t < 0 || t as usize >= meta.vocab_size) {
+            bail!(
+                "sequence {i} contains token id {t}, outside the vocabulary (0..{})",
+                meta.vocab_size
+            );
+        }
+    }
     println!("index\tvalid\tnovel_linkers\tname\treason");
     for (i, s) in seqs.iter().enumerate() {
         let (ok, reason) = match check(s, meta) {

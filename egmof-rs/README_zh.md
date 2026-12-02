@@ -9,7 +9,7 @@
 - **零 Python 运行时**：一个编译好的二进制，读取导出的 ONNX 图和 `metadata.json`。
 - **DDPM 与快速 DDIM 采样**：1,000 步 DDPM 祖先采样（更新公式与 `Prop2Desc.sample` 相同），以及在恰好 `--steps` 个均匀时间步上的确定性 DDIM。
 - **与 Python 一致的束搜索**：每批只跑一次编码器，解码器只喂还没结束的束；EOS 锁定；GNMT 长度惩罚可选（`--length-penalty`，默认关闭，与 Python 相同）。
-- **并行语法检查**：`rayon` 加速的 `is_valid`，失败原因字符串与 Python 完全相同（`egmof-rs validate` 可直接打印），并标记“库外新配体”。
+- **并行语法检查**：`rayon` 加速的 `is_valid`，失败原因字符串与 Python 相同（`egmof-rs validate` 可直接打印；唯一例外是配体片段里混入非 SELFIES token，Python 报的是 SELFIES 解码错误），并标记“库外新配体”。
 - **硬件加速**：Windows 上可用 **DirectML GPU**（`--device dml` / `--device auto`），失败自动回落 CPU；macOS 与 Linux 编译期关闭 DirectML。
 - **工作台集成**：可作为 `zao-workbench` 的子进程后端，输出 CSV 仍是 `filename,wmse,pred_value` 三列。
 
@@ -17,11 +17,11 @@
 
 ```bash
 python scripts/download_task_ckpt.py   # H2 吸附（18463）任务权重，约 174 MB
-python scripts/export_onnx.py          # 导出 ONNX + metadata.json，并逐个核对数值（max |diff| <= 1e-2）
+python scripts/export_onnx.py          # 导出 ONNX + metadata.json（每次都重新导出、覆盖全部文件）；神经网络图逐个与 PyTorch 核对（max |diff| <= 1e-2），RF 的差值只打印
 python scripts/export_onnx.py --help   # 其他任务：指定 checkpoint、config、RF、性质名称/单位、输出目录
 ```
 
-旧版导出脚本生成的 `metadata.json` 仍可读取：缺失的 `eps` 默认 `1e-6`，`selfies2bb` 由 `bb2selfies` 反推（库里有两个构筑块共用同一个 SELFIES，想要与 Python 完全一致请重新导出）。
+旧版导出脚本生成的 `metadata.json` 仍可读取：缺失的 `eps` 默认 `1e-6`，`selfies2bb` 由 `bb2selfies` 反推。库里有两个 SELFIES 各被两个构筑块共用（E12/E36、E23/E24）；按排序反转会保留排在后面的名字（E36、E24），与 Python 的 `selfies2bb.pkl` 完全一致。
 
 ## 2. 编译、测试、运行
 
@@ -48,14 +48,14 @@ cargo build --release
 
 | 测试 | 比较内容 | 位置 |
 | --- | --- | --- |
-| 语法 | Rust `check` / `decode_token2mof` 与 Python `is_valid` / `decode_token2mof`，319 条序列（40 个真实库内 MOF + 8 类人为破坏），连失败原因字符串都要一致 | `tests/grammar.rs` |
+| 语法 | Rust `check` / `decode_token2mof` 与 Python `is_valid` / `decode_token2mof`，433 条序列（40 个真实库内 MOF + 11 类人为破坏），连失败原因字符串都要一致（配体片段里混入非 SELFIES token 时只比较判定） | `tests/grammar.rs` |
 | 束搜索 | Rust 经 ONNX Runtime 的束搜索 vs PyTorch `Decoder.generate_beam`（随机初始化的小模型）：**8 种配置共 155 条束**逐 token 一致（束宽 1–5、温度 1.0–1.7、α = 0 / 0.6 / 1.0 / 2.0、被 `max_len` 截断的情形，以及一个偏向 `[PAD]`、让存活束输出 `[PAD]` 的解码器）；故意植入的 10 种 bug（长度、记忆、缓存、`[PAD]` 处理等）每一种都会让它失败 | `tests/parity.rs` |
 | 冒烟测试 | 同一套小模型上跑 `inspect` 与 `generate`（DDIM 和 DDPM）；只检查每个阶段都能跑通（随机权重生成不出语法有效的 MOF，测试数据里也没有 `rf_model.onnx`） | CI 的 `parity` 任务 |
 | 单元测试 | 噪声调度（含 DDIM 用真实噪声还原 `x0`）、scaler 的 `eps` 位置（含 desc2mof 编码/解码两步）、GNMT 公式、选束与通过规则 | `src/*.rs` |
 
 金标准全部由**原版 Python 函数**生成，不是重写一遍再自己跟自己比。CI 会重新生成语法金标准，和仓库里的文件不一致就失败。
 
-**唯一已知差异**：对多 token 的 SELFIES 片段，Python 还要求 `selfies.encoder(selfies.decoder(s)) == s`。Rust 没有 SELFIES 实现，改为要求片段里每个 token 都是 SELFIES 符号，并把库外配体标为 *novel*。语法测试断言：两边判定不同的每一条序列都被这样标记出来了。
+**唯一已知差异**：对多 token 的 SELFIES 片段，Python 还要求 `selfies.encoder(selfies.decoder(s)) == s`。Rust 没有 SELFIES 实现，改为要求片段里每个 token 都是 SELFIES 符号，并把库外配体标为 *novel*。库里 248 个 SELFIES 全都能通过 Python 的往返检查，所以 Rust 接受而 Python 拒绝的序列一定含有新配体；语法测试在 433 条金标准序列上检查了这一点。
 
 ## 4. 本版修复（对齐 Python）
 

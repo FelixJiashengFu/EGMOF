@@ -4,7 +4,8 @@
 //! Fixtures are generated, not committed (they contain ONNX graphs):
 //!
 //! ```bash
-//! python egmof-rs/tests/parity/make_fixtures.py onnx /tmp/egmof-parity
+//! python egmof-rs/tests/parity/make_fixtures.py onnx /tmp/egmof-parity   # from the repo root
+//! cd egmof-rs
 //! EGMOF_PARITY_DIR=/tmp/egmof-parity cargo test --release --test parity
 //! ```
 //!

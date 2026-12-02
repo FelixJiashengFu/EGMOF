@@ -225,9 +225,9 @@ impl Metadata {
     pub fn from_json(raw: &str) -> Result<Self> {
         let mut meta: Self = serde_json::from_str(raw).context("Failed to parse metadata JSON")?;
         if meta.selfies2bb.is_empty() && !meta.bb2selfies.is_empty() {
-            // Older exports only carry bb2selfies. Two library BBs share one SELFIES string,
-            // so invert in sorted order to stay deterministic (Python keeps the pickle's
-            // insertion order; re-export to get the exact `selfies2bb.pkl`).
+            // Older exports only carry bb2selfies. Two SELFIES strings are each shared by two
+            // BBs (E12/E36, E23/E24); inverting in sorted order keeps the later name (E36, E24),
+            // which is exactly what Python's `selfies2bb.pkl` holds.
             let mut pairs: Vec<(&String, &String)> = meta.bb2selfies.iter().collect();
             pairs.sort();
             meta.selfies2bb = pairs

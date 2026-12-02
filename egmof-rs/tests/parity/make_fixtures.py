@@ -10,19 +10,22 @@ Two fixture sets:
 
 * ``onnx`` (generated on the fly, not committed): tiny, randomly initialised
   ``Desc2MOF``, ``Prop2Desc`` and ``MOFEncoder`` models (the real classes), exported with
-  the real ``scripts/export_onnx.py`` wrappers, a matching ``metadata.json``, and the
+  the real ``scripts/export_onnx.py`` wrappers, a ``metadata.json`` written by the real
+  ``export_onnx.build_metadata``, and the
   sequences that the original ``Decoder.generate_beam`` returns for random descriptors.
   A second decoder (``desc2mof_decoder_pad.onnx``), identical except for a bias towards
   ``[PAD]``, covers live beams that emit ``[PAD]``.
   ``cargo test --test parity`` replays the search through ONNX Runtime and must reproduce
   every sequence token for token; the same directory also works as ``--models-dir`` for
-  an end-to-end ``egmof-rs generate`` smoke run (random weights, so the MOFs are nonsense,
-  but every stage and tensor shape is exercised).
+  an ``egmof-rs generate`` smoke run. That run only checks that every stage runs: random
+  weights give no grammar-valid MOF, and there is no ``rf_model.onnx``, so the RF stage
+  and the rows of passing MOFs are not exercised.
 
 Usage (from the repository root)::
 
     python egmof-rs/tests/parity/make_fixtures.py grammar egmof-rs/tests/data
     python egmof-rs/tests/parity/make_fixtures.py onnx    /tmp/egmof-parity
+    cd egmof-rs
     EGMOF_PARITY_DIR=/tmp/egmof-parity cargo test --release --test parity
     cargo run --release -- generate --models-dir /tmp/egmof-parity --num-samples 4 --steps 5
 """
@@ -122,6 +125,8 @@ def make_grammar(out_dir: Path, n_base: int = 40, seed: int = 0) -> None:
     import pickle
 
     rng = random.Random(seed)
+    # Cases 9-11 draw from their own stream so that cases 1-8 stay byte-identical.
+    rng2 = random.Random(seed + 1)
     data = ROOT / "src" / "egmof" / "desc2mof" / "data"
     with open(data / "mof_topo_cn_dict.pkl", "rb") as f:
         topo_cn = {k: v for k, v in pickle.load(f).items() if k in ds.MOF_ENCODE_DICT}
@@ -177,6 +182,20 @@ def make_grammar(out_dir: Path, n_base: int = 40, seed: int = 0) -> None:
         # 8. CN tokens are ignored by the grammar: replace them all by [CN_2]
         cn2 = enc["[CN_2]"]
         cases.append(("cn_relabel", [cn2 if r["cn_start"] <= t < r["cn_end"] else t for t in seq] + [eos]))
+        # 9. a single-token slot holds a SELFIES symbol, which is not a building block
+        if singles:
+            s = seq.copy()
+            s[rng2.choice(singles)] = rng2.choice(selfies_ids)
+            cases.append(("unknown_bb", s + [eos]))
+        # 10. a node token inside a SELFIES segment (Rust: NonSelfiesToken; Python: SELFIES failure)
+        if sf:
+            s = seq.copy()
+            s.insert(rng2.choice(sf), rng2.choice(node_ids))
+            cases.append(("foreign_in_linker", s + [eos]))
+        # 11. [SOS] after position 0: Python keeps it as an ordinary token, so Rust must too
+        s = seq.copy()
+        s.insert(rng2.randint(1, len(seq)), ds.SOS_TOKEN)
+        cases.append(("stray_sos", s + [eos]))
     cases.append(("empty", [eos, pad, pad]))
     cases.append(("only_topology", [enc["pcu"], eos]))
 
@@ -209,11 +228,13 @@ def make_onnx(out_dir: Path, seed: int = 0) -> None:
     from egmof.desc2mof.model import Desc2MOF
     from egmof.mof2desc.model.model import MOFEncoder
     from egmof.prop2desc.model import Prop2Desc
+    from egmof.desc2mof.dataset import Scaler as Desc2MOFScaler
     from export_onnx import (
         Desc2MOFDecoderWrapper,
         Desc2MOFEncoderWrapper,
         MOF2DescWrapper,
         Prop2DescWrapper,
+        build_metadata as export_metadata,
     )
 
     import copy
@@ -345,14 +366,15 @@ def make_onnx(out_dir: Path, seed: int = 0) -> None:
                       dynamic_axes={"input_ids": {0: "batch", 1: "seq"}, "attention_mask": {0: "batch", 1: "seq"},
                                     "desc_pred": {0: "batch"}}, opset_version=17, dynamo=False)
 
-    meta = build_metadata(dim=183)
-    meta["prop2desc_scaler"] = {"mode": "standard", **scaler, "eps": 1e-6}
-    meta["sk_scaler"] = {"mode": "standard", **scaler, "eps": 1e-6}
-    meta["desc2mof_mean"], meta["desc2mof_std"] = mean, std.tolist()
-    meta["feature_importances"] = rng.dirichlet(np.ones(183)).tolist()
-    meta["diffusion"] = {"timestep": 20, "scheduler_mode": "linear", "beta_start": 1e-4, "beta_end": 0.02,
-                         "padded_dim": 184}
-    meta["property"] = {"name": "random-weights smoke test", "unit": "a.u."}
+    # metadata.json comes from the real export script, so CI exercises it too.
+    stub = types.SimpleNamespace(
+        prop2desc=p2d,
+        desc2mof=types.SimpleNamespace(model=dec),
+        _desc2mof_scaler=Desc2MOFScaler(mean, std.tolist(), 0.0, 1.0),
+        _sk_scaler=Desc2MOFScaler(mean, std.tolist(), scaler["target_mean"], scaler["target_std"]),
+        _sk_feature_importances=rng.dirichlet(np.ones(183)).tolist(),
+    )
+    meta = export_metadata(stub, "random-weights smoke test", "a.u.")
     (out_dir / "metadata.json").write_text(json.dumps(meta))
     (out_dir / "beam_runs.json").write_text(json.dumps(runs))
     print(f"[OK] ONNX fixtures (encoder, decoder, prop2desc, mof2desc, metadata) in {out_dir}")

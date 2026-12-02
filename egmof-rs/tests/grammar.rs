@@ -5,7 +5,7 @@
 //! reason and name in it was returned by the Python functions themselves.
 
 use egmof_rs::metadata::Metadata;
-use egmof_rs::validator::{check, decode_token2mof, is_valid, novel_linker_count};
+use egmof_rs::validator::{check, decode_token2mof, is_valid, novel_linker_count, Invalid};
 use serde_json::Value;
 
 fn load() -> (Metadata, Vec<Value>) {
@@ -52,6 +52,7 @@ fn names_match_python_exactly() {
 fn verdicts_and_reasons_match_python() {
     let (meta, cases) = load();
     let mut roundtrip_only = 0;
+    let mut non_selfies = 0;
     for c in &cases {
         let seq = tokens(c);
         let kind = c["kind"].as_str().unwrap();
@@ -74,6 +75,14 @@ fn verdicts_and_reasons_match_python() {
                 );
                 roundtrip_only += 1;
             }
+            // Python has no separate message for this: its SELFIES round trip fails instead.
+            Err(e @ Invalid::NonSelfiesToken { .. }) => {
+                assert!(
+                    !py_valid,
+                    "{kind}: Rust rejects ({e}) a sequence Python accepts"
+                );
+                non_selfies += 1;
+            }
             Err(e) => {
                 assert!(
                     !py_valid,
@@ -83,8 +92,9 @@ fn verdicts_and_reasons_match_python() {
             }
         }
     }
-    // The fixture must actually exercise the documented divergence.
+    // The fixture must actually exercise both documented differences.
     assert!(roundtrip_only > 0);
+    assert!(non_selfies > 0);
 }
 
 #[test]

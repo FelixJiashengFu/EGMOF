@@ -16,6 +16,8 @@
 > 📚 **学习指南**：[`docs/guide/`](docs/guide/README.md) 用 7 章中英双语讲解，从化学、机器学习和工程三个角度一步步读懂 EGMOF。每个概念都对应到标准教材的具体章节（[教材对应总表](docs/guide/TEXTBOOKS.md)），并附推导、手算例子和习题。本 README 讲“是什么”，指南讲“为什么”和“怎么验证”。
 >
 > 🦀 **Rust 推理引擎**：[`egmof-rs/`](egmof-rs/README_zh.md) 把三个网络导出为 ONNX，用 Rust 重写采样、束搜索、语法校验和选束，并用原始 Python 代码生成的金标准逐 token 对拍（[第 7 章](docs/guide/zh/07-rust-engine.md)）。
+>
+> 🌐 **相关工作与生态**：[`docs/RELATED_WORK.md`](docs/RELATED_WORK.md) 把 EGMOF 放进 MOF 生成与逆向设计的全景：相关方法、指标口径、数据库、评测工具、工具链与储氢目标，每条都给出出处。
 
 ---
 
@@ -57,7 +59,7 @@
   - [7.6 38 个预置配置文件全景矩阵](#76-38-个预置配置文件全景矩阵)
   - [7.7 核心 API 参考（EGMOF 类与 generate 参数）](#77-核心-api-参考egmof-类与-generate-参数)
 - [8. 项目目录结构与模块职责导图](#8-项目目录结构与模块职责导图)
-- 📚 [学习指南：7 章讲解 + 教材对应](docs/guide/README.md) · 🦀 [egmof-rs 说明](egmof-rs/README_zh.md)
+- 📚 [学习指南：7 章讲解 + 教材对应](docs/guide/README.md) · 🦀 [egmof-rs 说明](egmof-rs/README_zh.md) · 🌐 [相关工作与生态](docs/RELATED_WORK.md)
 
 ---
 
@@ -824,7 +826,9 @@ EGMOF/
 ├── LICENSE                                # MIT 开源协议
 ├── docs/
 │   ├── figures/                           # 论文全部 7 张高分辨率配图（Fig. 1–7, 240 DPI PNG）
-│   └── guide/                             # 学习指南：zh/ 与 en/ 各 7 章 + TEXTBOOKS.md 教材对应总表
+│   ├── guide/                             # 学习指南：zh/ 与 en/ 各 7 章 + TEXTBOOKS.md 教材对应总表
+│   ├── RELATED_WORK.md                    # 相关工作与生态（中文）：相关方法、指标口径、数据库、工具链、储氢目标
+│   └── RELATED_WORK_en.md                 # Related work and ecosystem (English)
 ├── tests/                                 # pytest：扩散公式、语法校验金标准、WMSE 选束、Zeo++ sa 解析
 ├── scripts/
 │   ├── download_task_ckpt.py              # 下载 H2 吸附（18463）任务的全部权重：Desc2MOF、MOF2Desc、Prop2Desc 与 RF

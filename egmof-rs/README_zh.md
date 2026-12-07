@@ -81,4 +81,4 @@ cargo build --release
 
 ## 许可证
 
-MIT，与 EGMOF 仓库相同（见 [`../LICENSE`](../LICENSE)，© 2026 Yeonghun Kang）。`docs/figures` 中的论文配图为 CC BY 4.0（Han、Kang 等，*Nat. Commun.* 2026）。
+MIT，与 EGMOF 仓库相同（见 [`../LICENSE`](../LICENSE)，© 2026 Yeonghun Kang）。`docs/figures` 中的论文配图为 [CC BY-NC-ND 4.0](https://creativecommons.org/licenses/by-nc-nd/4.0/)（Han、Kang 等，*Nat. Commun.* 2026）。

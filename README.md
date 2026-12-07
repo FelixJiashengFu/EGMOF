@@ -107,7 +107,7 @@
 > **（a）基于描述符的逆向设计概念与模块化拆解**：在 MOF 描述符空间中通过比对物理/几何约束筛选匹配的 MOF 结构；将任务解耦为针对各下游性质独立训练的低开销 `Prop2Desc` 模块，以及在 ~50 万结构上一次预训练并冻结的高开销 `Desc2MOF` 模块。**（b）混合扩散–Transformer 详细计算流**：`Prop2Desc` 以目标性质为条件（`Ⓒ` 表示特征拼接）执行 $T=1{,}000$ 步反向去噪生成 183 维目标描述符；随后 `Desc2MOF` Transformer 以自回归方式逐 Token 预测拓扑、配位数、金属节点/边与含 `[Lr]` 连接位点的 SELFIES 序列，组装出用户期望的 MOF 结构。
 >
 > *Original Caption (Verbatim)*: "Figure 1. Schematic Illustration of the Efficient Generation Model for MOFs (EGMOF) and its Architecture. (a) Conceptualization of the descriptor-based inverse design process. (b) Detailed architecture showing the Prop2Desc diffusion model generating the descriptor and the Desc2MOF transformer predicting the MOF structure. The symbol “Ⓒ” denotes concatenate operation."
-> *Source: Han, Kang et al., Nature Communications 2026 / arXiv:2511.03122, CC-BY-4.0.*
+> *Source: Han, Kang et al., Nature Communications 2026 / arXiv:2511.03122, [CC BY-NC-ND 4.0](https://creativecommons.org/licenses/by-nc-nd/4.0/).*
 
 ---
 
@@ -436,7 +436,7 @@ $$\text{WMSE}(x, \hat{x}) = \frac{\sum_{d=1}^{183} w_d \left(x_d - \hat{x}_d\rig
 > **（a）小提琴图分布对比**：依次展示训练数据集（`Original`）、无条件生成（`Uncond`）以及目标分别为 `10, 15, 20, 25, 30 g/L` 时的条件生成 H₂ 吸附量分布（白线为中位数，内箱为 25%–75% 四分位距）。**（b）代表性生成 MOF 晶体与 GCMC 验证结果**：`EGMOF-Gen1` 至 `EGMOF-Gen6` 的三维晶体结构及其对应的目标设定与真实 GCMC 吸附量。
 >
 > *Original Caption (Verbatim)*: "Figure 2. Conditional Generation Results for H2 Uptake at 77 K and 5 bar. (a) Violin plots comparing H2 uptake distributions for the training data, unconditional generation, and conditional generation at various target values (10 - 30 g/L). The white line within each plot represents the median, and the inner box indicates the interquartile range (IQR), spanning from the 25th to the 75th percentile. (b) Representative examples of MOF structures generated for unconditional and conditional generation. The corresponding representations of MOF tokens are provided in Table S5."
-> *Source: Han, Kang et al., Nature Communications 2026 / arXiv:2511.03122, CC-BY-4.0.*
+> *Source: Han, Kang et al., Nature Communications 2026 / arXiv:2511.03122, [CC BY-NC-ND 4.0](https://creativecommons.org/licenses/by-nc-nd/4.0/).*
 
 ---
 
@@ -459,7 +459,7 @@ $$\text{WMSE}(x, \hat{x}) = \frac{\sum_{d=1}^{183} w_d \left(x_d - \hat{x}_d\rig
 > **（a）结构有效率（Validity）** 与 **（b）条件命中率（Hit Rate, $\varepsilon = 1\sigma$）** 随训练样本规模（`1k` 至 `18k`）的变化曲线；命中率定义为生成结构的性质落在目标值 $\pm 1\sigma$ 范围内的比例。**（c）单 Epoch 训练时间（秒）** 与 **（d）训练显存占用（GiB）** 对比，直观体现模块化复用带来的 53% 耗时降幅与 82% 显存降幅。
 >
 > *Original Caption (Verbatim)*: "Figure 3. Performance and Computational Efficiency Comparison of EGMOF Against Existing Generative Models (MOFDiff, MOFFUSION, and GA). (a) Validity and (b) Hit rate (ε = 1σ) measured against varying training dataset sizes (1k - 18k). Hit ratio (ε = 1σ) is defined as the proportion of generated structures whose properties fall within one standard deviation of the target proeprty (c) Training Time per Epoch and (d) Training Memory Usage (GiB) for each model, highlighting EGMOF's superior performance and computational efficiency."
-> *Source: Han, Kang et al., Nature Communications 2026 / arXiv:2511.03122, CC-BY-4.0.*
+> *Source: Han, Kang et al., Nature Communications 2026 / arXiv:2511.03122, [CC BY-NC-ND 4.0](https://creativecommons.org/licenses/by-nc-nd/4.0/).*
 
 ---
 
@@ -485,7 +485,7 @@ $$\text{WMSE}(x, \hat{x}) = \frac{\sum_{d=1}^{183} w_d \left(x_d - \hat{x}_d\rig
 > **（a）29 项性质的条件命中率（$\varepsilon = 1\sigma$）柱状图**：覆盖 PORMAKE、hMOF、CoREMOF、QMOF 与文本挖掘数据库，整体平均命中率达 **83%**。**（b）生成模型命中率与预测模型（随机森林）拟合优度 $R^2$ 的相关性散点图**：呈现显著正相关（虚线为回归趋势线，阴影为 $\pm 1\sigma$ 区间）。**（c）各来源数据库的平均结构有效率及 95% 置信区间误差棒**（总体平均 **87%**）。
 >
 > *Original Caption (Verbatim)*: "Figure 4. Performance of the EGMOF’s model Conditional Generation Across Diverse Databases. (a) Hit Rate comparison across 29 diverse properties, showing broad applicability. Hit ratio (ε = 1σ) is defined as the proportion of generated structures whose properties fall within one standard deviation of the target proeprty. (b) Correlation between the Hit Rate of the EGMOF generative model and R2 score of the prediction model (Random Forest). The dashed line represents the trend line, and the shaded gray region indicates the area within one standard deviation of the trend. (c) Average Validity of generated structures for each source database: PORMAKE, hMOF, CoREMOF, QMOF, and Text-mined datasets. The error bars indicate the 95% confidence interval (CI) of the mean validity."
-> *Source: Han, Kang et al., Nature Communications 2026 / arXiv:2511.03122, CC-BY-4.0.*
+> *Source: Han, Kang et al., Nature Communications 2026 / arXiv:2511.03122, [CC BY-NC-ND 4.0](https://creativecommons.org/licenses/by-nc-nd/4.0/).*
 
 ---
 
@@ -504,7 +504,7 @@ $$\text{WMSE}(x, \hat{x}) = \frac{\sum_{d=1}^{183} w_d \left(x_d - \hat{x}_d\rig
 > `Void Fraction` 与 `mc-chi-0-all` 在 **（a）H₂ 吸附（10, 20, 30 g/L）** 与 **（b）带隙（$\mu-\sigma, \mu, \mu+\sigma$，即 0.96, 2.11, 3.25 eV）** 不同目标下的小提琴分布对比。**（c）H₂ 吸附** 与 **（d）带隙** 任务的随机森林特征重要性 vs. 推土机距离（EMD）二维象限图：Region 1 对应高特征重要性与高 EMD 的核心调控描述符，Region 2 对应低直接重要性但存在显著协同分布偏移（高 EMD）的描述符。
 >
 > *Original Caption (Verbatim)*: "Figure 5 Descriptor distributions and their relationship to feature importance for H2 uptake and bandgap. Distributions of void fraction and mc-chi-0-all for (a) H2 uptake (10, 20, and 30 g/L) and (b) bandgap at different target values (mean-std, mean, mean+std). Feature importance versus Earth Mover’s Distance (EMD) for (c) H₂ uptake and (d) bandgap. Region 1 denotes descriptors with both high feature importance and high EMD values, while Region 2 denotes descriptors with low feature importance but high EMD values."
-> *Source: Han, Kang et al., Nature Communications 2026 / arXiv:2511.03122, CC-BY-4.0.*
+> *Source: Han, Kang et al., Nature Communications 2026 / arXiv:2511.03122, [CC BY-NC-ND 4.0](https://creativecommons.org/licenses/by-nc-nd/4.0/).*
 
 ---
 
@@ -520,7 +520,7 @@ $$\text{WMSE}(x, \hat{x}) = \frac{\sum_{d=1}^{183} w_d \left(x_d - \hat{x}_d\rig
 > **（a）`Desc2MOF` 引导解码原理示意图**：在集束搜索产生多个候选 Token 序列后，利用 `MOF2Desc` 预测候选结构对应的预期描述符，并以随机森林特征重要性作为权重计算加权描述符距离（WMSE），据此选出最契合核心构效特征的 MOF 候选。**（b）不同解码策略命中率（$\varepsilon = 1\sigma$）对比**：加权距离引导（Weighted Distance）显著优于 GA 基线、无引导解码与等权距离引导，相对无引导提升 **+5.44%**。
 >
 > *Original Caption (Verbatim)*: "Figure 6 Guided decoding strategy and its impact on hit ratio in EGMOF. (a) Schematic illustration of guided decoding in Desc2MOF, where feature importance is used as weights in the weighted descriptor distance during MOF token generation. More information about the decoding strategy can be found in the Methods section. (b) Comparison of hit ratio with and without guided decoding, showing improved performance with guidance. Hit ratio (ε = 1σ) is defined as the proportion of generated structures whose properties fall within one standard deviation of the target property."
-> *Source: Han, Kang et al., Nature Communications 2026 / arXiv:2511.03122, CC-BY-4.0.*
+> *Source: Han, Kang et al., Nature Communications 2026 / arXiv:2511.03122, [CC BY-NC-ND 4.0](https://creativecommons.org/licenses/by-nc-nd/4.0/).*
 
 ---
 
@@ -539,7 +539,7 @@ $$\text{WMSE}(x, \hat{x}) = \frac{\sum_{d=1}^{183} w_d \left(x_d - \hat{x}_d\rig
 > **（a）** 目标 `30.00 g/L` 采样轨迹在两大核心描述符（`VF` 与 `SA [m²/cm³]`）空间向真实高目标数据簇（`29.8 < x < 30.2`）收敛的路径；**（b）** 多个目标值（`10, 15, 20, 25, 30 g/L`）沿去噪步数的 H₂ 吸附量收敛曲线；**（c）** 目标 `30.00 g/L` 在时间步 `(1000 → 0)` 处的代表性 MOF 晶体形态与吸附量演化；**（d）** 吸附量平均绝对误差（MAE, g/L）与 **（e）** 加权描述符距离随去噪步数的单调收敛。
 >
 > *Original Caption (Verbatim)*: "Figure 7 Visualization of the Conditional Generation Process for H2 Uptake (77 K, 5 bar). (a) Trajectory and stabilization of the MOF in the Top two descriptor VF and SA space. (b) Convergence of H2 uptake values over denoising timesteps. (c) MOF structure evolution with (d) uptake error (mean absolute error, g/L) and (e) Weighted descriptor distance. Details of the weighted descriptor distance are provided in Method section. The corresponding representations of MOF Tokens are provided in Table S16."
-> *Source: Han, Kang et al., Nature Communications 2026 / arXiv:2511.03122, CC-BY-4.0.*
+> *Source: Han, Kang et al., Nature Communications 2026 / arXiv:2511.03122, [CC BY-NC-ND 4.0](https://creativecommons.org/licenses/by-nc-nd/4.0/).*
 
 ---
 

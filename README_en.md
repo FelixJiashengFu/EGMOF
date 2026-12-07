@@ -73,7 +73,7 @@ EGMOF is a PyTorch Lightning-based hybrid Diffusion–Transformer framework for 
 </p>
 
 > **Figure 1.** *Schematic Illustration of the Efficient Generation Model for MOFs (EGMOF) and its Architecture. (a) Conceptualization of the descriptor-based inverse design process. (b) Detailed architecture showing the Prop2Desc diffusion model generating the descriptor and the Desc2MOF transformer predicting the MOF structure. The symbol “Ⓒ” denotes concatenate operation.*
-> — Source: Han, Kang et al., *Nature Communications* 2026 / [arXiv:2511.03122](https://arxiv.org/abs/2511.03122), CC-BY-4.0.
+> — Source: Han, Kang et al., *Nature Communications* 2026 / [arXiv:2511.03122](https://arxiv.org/abs/2511.03122), [CC BY-NC-ND 4.0](https://creativecommons.org/licenses/by-nc-nd/4.0/).
 
 ---
 
@@ -335,7 +335,7 @@ For any token sequence containing `[Lr]` connection points:
 </p>
 
 > **Figure 2.** *Conditional Generation Results for H2 Uptake at 77 K and 5 bar. (a) Violin plots comparing H2 uptake distributions for the training data, unconditional generation, and conditional generation at various target values (10 - 30 g/L). The white line within each plot represents the median, and the inner box indicates the interquartile range (IQR), spanning from the 25th to the 75th percentile. (b) Representative examples of MOF structures generated for unconditional and conditional generation. The corresponding representations of MOF tokens are provided in Table S5.*
-> — Source: Han, Kang et al., *Nature Communications* 2026 / [arXiv:2511.03122](https://arxiv.org/abs/2511.03122), CC-BY-4.0.
+> — Source: Han, Kang et al., *Nature Communications* 2026 / [arXiv:2511.03122](https://arxiv.org/abs/2511.03122), [CC BY-NC-ND 4.0](https://creativecommons.org/licenses/by-nc-nd/4.0/).
 
 - **Distribution Fidelity**: Unconditional generation (mean `17.36 g/L`, std `7.49 g/L`) closely mirrors the training distribution (`15.87 ± 7.49 g/L`), while conditional generation (`1,000` samples per target at `10, 15, 20, 25, 30 g/L`) tracks targets with an average peak deviation of **`~2.93 g/L`**.
 - **Representative GCMC-Validated Structures (Panel b)**: `EGMOF-Gen1` (Unconditional: `16.35 g/L`), `EGMOF-Gen2` (Target `10.00` $\rightarrow$ **`9.97 g/L`**), `EGMOF-Gen3` (Target `15.00` $\rightarrow$ **`14.98 g/L`**), `EGMOF-Gen4` (Target `20.00` $\rightarrow$ **`20.04 g/L`**), `EGMOF-Gen5` (Target `25.00` $\rightarrow$ **`25.03 g/L`**), and `EGMOF-Gen6` (Target `30` $\rightarrow$ **`29.98 g/L`**).
@@ -347,7 +347,7 @@ For any token sequence containing `[Lr]` connection points:
 </p>
 
 > **Figure 3.** *Performance and Computational Efficiency Comparison of EGMOF Against Existing Generative Models (MOFDiff, MOFFUSION, and GA). (a) Validity and (b) Hit rate (ε = 1σ) measured against varying training dataset sizes (1k - 18k). Hit ratio (ε = 1σ) is defined as the proportion of generated structures whose properties fall within one standard deviation of the target proeprty (c) Training Time per Epoch and (d) Training Memory Usage (GiB) for each model, highlighting EGMOF's superior performance and computational efficiency.*
-> — Source: Han, Kang et al., *Nature Communications* 2026 / [arXiv:2511.03122](https://arxiv.org/abs/2511.03122), CC-BY-4.0.
+> — Source: Han, Kang et al., *Nature Communications* 2026 / [arXiv:2511.03122](https://arxiv.org/abs/2511.03122), [CC BY-NC-ND 4.0](https://creativecommons.org/licenses/by-nc-nd/4.0/).
 
 - **Accuracy & Small-Data Gains**: Across `1k, 2.2k, 5k, 10k, 18.463k` samples, EGMOF achieves **`94%` average validity** (`>94%` reported in abstract) and **`91%` average hit rate** ($\varepsilon = 1\sigma$), delivering improvements of **up to `39%` in validity** and **up to `29%` in hit rate** over baselines (MOFDiff, MOFFUSION, GA) while remaining effective even at `1,000` samples.
 - **Training Cost**: Retraining only `Prop2Desc` reduces training time per epoch by **`53%`** and training memory usage (GiB) by **`82%`** relative to existing models.
@@ -359,7 +359,7 @@ For any token sequence containing `[Lr]` connection points:
 </p>
 
 > **Figure 4.** *Performance of the EGMOF’s model Conditional Generation Across Diverse Databases. (a) Hit Rate comparison across 29 diverse properties, showing broad applicability. Hit ratio (ε = 1σ) is defined as the proportion of generated structures whose properties fall within one standard deviation of the target proeprty. (b) Correlation between the Hit Rate of the EGMOF generative model and R2 score of the prediction model (Random Forest). The dashed line represents the trend line, and the shaded gray region indicates the area within one standard deviation of the trend. (c) Average Validity of generated structures for each source database: PORMAKE, hMOF, CoREMOF, QMOF, and Text-mined datasets. The error bars indicate the 95% confidence interval (CI) of the mean validity.*
-> — Source: Han, Kang et al., *Nature Communications* 2026 / [arXiv:2511.03122](https://arxiv.org/abs/2511.03122), CC-BY-4.0.
+> — Source: Han, Kang et al., *Nature Communications* 2026 / [arXiv:2511.03122](https://arxiv.org/abs/2511.03122), [CC BY-NC-ND 4.0](https://creativecommons.org/licenses/by-nc-nd/4.0/).
 
 - **Broad Applicability**: Across 29 properties (targets $\mu, \mu \pm \sigma$), EGMOF achieves **`87%` average validity** (`>62%` on every property; `>90%` on hMOF/PORMAKE) and **`83%` average hit rate** ($\varepsilon = 1\sigma$), with hit rate strongly correlating with the Random Forest descriptor-to-property $R^2$ score (panel b).
 - **QMOF Bandgap Spotlight**: MOFFUSION and GA fail due to PORMAKE library constraints, and MOFDiff discards `>65%` of entries (`29%` validity, `64%` hit rate); **EGMOF processes `85%` of the QMOF data and achieves `73%` validity and `78%` hit rate**.
@@ -372,7 +372,7 @@ For any token sequence containing `[Lr]` connection points:
 </p>
 
 > **Figure 5** *Descriptor distributions and their relationship to feature importance for H2 uptake and bandgap. Distributions of void fraction and mc-chi-0-all for (a) H2 uptake (10, 20, and 30 g/L) and (b) bandgap at different target values (mean-std, mean, mean+std). Feature importance versus Earth Mover’s Distance (EMD) for (c) H₂ uptake and (d) bandgap. Region 1 denotes descriptors with both high feature importance and high EMD values, while Region 2 denotes descriptors with low feature importance but high EMD values.*
-> — Source: Han, Kang et al., *Nature Communications* 2026 / [arXiv:2511.03122](https://arxiv.org/abs/2511.03122), CC-BY-4.0.
+> — Source: Han, Kang et al., *Nature Communications* 2026 / [arXiv:2511.03122](https://arxiv.org/abs/2511.03122), [CC BY-NC-ND 4.0](https://creativecommons.org/licenses/by-nc-nd/4.0/).
 
 - **Task-Selective Physical Conditioning**: For H₂ uptake (`10, 20, 30 g/L`), `Prop2Desc` shifts `void fraction` (`0.7–0.8` $\rightarrow$ `0.2–0.4`), placing `Surface Area` and `Void Fraction` in **Region 1** (`EMD > 0.7`, RF importance `> 10^-2`), while keeping `mc-chi-0-all` nearly invariant. For bandgap (`0.96, 2.11, 3.25 eV`), `Prop2Desc` instead shifts electronic metal-center RACs (`mc-chi-0-all`, `mc-Z-0-all`, `D_mc-chi-1-all`) into **Region 1** (`EMD > 0.4`, RF importance `> 10^-2`).
 
@@ -383,7 +383,7 @@ For any token sequence containing `[Lr]` connection points:
 </p>
 
 > **Figure 6** *Guided decoding strategy and its impact on hit ratio in EGMOF. (a) Schematic illustration of guided decoding in Desc2MOF, where feature importance is used as weights in the weighted descriptor distance during MOF token generation. More information about the decoding strategy can be found in the Methods section. (b) Comparison of hit ratio with and without guided decoding, showing improved performance with guidance. Hit ratio (ε = 1σ) is defined as the proportion of generated structures whose properties fall within one standard deviation of the target property.*
-> — Source: Han, Kang et al., *Nature Communications* 2026 / [arXiv:2511.03122](https://arxiv.org/abs/2511.03122), CC-BY-4.0.
+> — Source: Han, Kang et al., *Nature Communications* 2026 / [arXiv:2511.03122](https://arxiv.org/abs/2511.03122), [CC BY-NC-ND 4.0](https://creativecommons.org/licenses/by-nc-nd/4.0/).
 
 - **Guided Decoding Gain**: Ranking `beam_width = 5` candidates by feature-importance-weighted MSE (`WMSE < 0.5`) boosts the hit ratio ($\varepsilon = 1\sigma$) by **`+5.44%`** over unguided `Desc2MOF` decoding.
 
@@ -394,7 +394,7 @@ For any token sequence containing `[Lr]` connection points:
 </p>
 
 > **Figure 7** *Visualization of the Conditional Generation Process for H2 Uptake (77 K, 5 bar). (a) Trajectory and stabilization of the MOF in the Top two descriptor VF and SA space. (b) Convergence of H2 uptake values over denoising timesteps. (c) MOF structure evolution with (d) uptake error (mean absolute error, g/L) and (e) Weighted descriptor distance. Details of the weighted descriptor distance are provided in Method section. The corresponding representations of MOF Tokens are provided in Table S16.*
-> — Source: Han, Kang et al., *Nature Communications* 2026 / [arXiv:2511.03122](https://arxiv.org/abs/2511.03122), CC-BY-4.0.
+> — Source: Han, Kang et al., *Nature Communications* 2026 / [arXiv:2511.03122](https://arxiv.org/abs/2511.03122), [CC BY-NC-ND 4.0](https://creativecommons.org/licenses/by-nc-nd/4.0/).
 
 - **Trajectory Convergence**: Across timesteps `(1000, 422, 177, 75, 31, 13, 5, 2, 0)` targeting `30.00 g/L`, the trajectory moves through Void Fraction vs. Surface Area (`m²/cm³`) into the `29.8 < x < 30.2` target cluster, with decoded MOF H₂ uptakes converging as `16.78 → 22.25 → 34.71 → 28.14 → 26.65 → 25.31 → 28.65 → 28.65 → 28.65 g/L` (final MAE **`1.35 g/L`**), while weighted descriptor distance drops from `~0.30` to `< 0.02`.
 

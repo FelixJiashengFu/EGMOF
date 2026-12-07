@@ -134,4 +134,4 @@ The golden files are produced **by the original Python functions**, not by a re-
 
 ## License
 
-MIT, same as the EGMOF repository (see [`../LICENSE`](../LICENSE), © 2026 Yeonghun Kang). The paper figures in `docs/figures` are CC BY 4.0 (Han, Kang *et al.*, *Nat. Commun.* 2026).
+MIT, same as the EGMOF repository (see [`../LICENSE`](../LICENSE), © 2026 Yeonghun Kang). The paper figures in `docs/figures` are [CC BY-NC-ND 4.0](https://creativecommons.org/licenses/by-nc-nd/4.0/) (Han, Kang *et al.*, *Nat. Commun.* 2026).

@@ -20,6 +20,8 @@ A chapter-by-chapter guide to EGMOF from three angles (chemistry, machine learni
 
 **教材对应总表 · Full textbook map: [TEXTBOOKS.md](TEXTBOOKS.md)**
 
+**外部资料 · External context: [相关工作与生态](../RELATED_WORK.md) · [Related work and ecosystem](../RELATED_WORK_en.md)**
+
 ## 怎么读 · How to read
 
 - **化学背景的读者**：1 → 2 → 6 精读，3–5 先看每章开头的“目标”和手算例子。

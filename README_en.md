@@ -13,6 +13,8 @@ EGMOF is a PyTorch Lightning-based hybrid Diffusion–Transformer framework for 
 > 📚 **Study guide**: [`docs/guide/`](docs/guide/README.md) walks through EGMOF in 7 bilingual chapters (chemistry, machine learning, engineering), maps every concept to a specific textbook chapter ([textbook map](docs/guide/TEXTBOOKS.md)), and includes derivations, worked examples and exercises. This README says *what*; the guide says *why* and *how to check it*.
 >
 > 🦀 **Rust inference engine**: [`egmof-rs/`](egmof-rs/README.md) exports the three networks to ONNX, re-implements sampling, beam search, grammar validation and selection in Rust, and checks them token for token against golden files produced by the original Python code ([Chapter 7](docs/guide/en/07-rust-engine.md)).
+>
+> 🌐 **Related work and ecosystem**: [`docs/RELATED_WORK_en.md`](docs/RELATED_WORK_en.md) places EGMOF in the landscape of MOF generation and inverse design: related methods, metric definitions, datasets, evaluation tools, the tool chain and hydrogen-storage targets, each with its source.
 
 > Forked from [`Yeonghun1675/EGMOF`](https://github.com/Yeonghun1675/EGMOF) · Paper: *EGMOF: Efficient Generation of Metal-Organic Frameworks Using a Hybrid Diffusion-Transformer Architecture* ([Nature Communications, 2026](https://doi.org/10.1038/s41467-026-79640-0) · [arXiv:2511.03122](https://arxiv.org/abs/2511.03122))
 
@@ -45,7 +47,7 @@ EGMOF is a PyTorch Lightning-based hybrid Diffusion–Transformer framework for 
   - [8.9 Data Format](#89-data-format)
   - [8.10 API Reference](#810-api-reference)
   - [8.11 Project Structure](#811-project-structure)
-- 📚 [Study guide: 7 chapters + textbook map](docs/guide/README.md) · 🦀 [egmof-rs README](egmof-rs/README.md)
+- 📚 [Study guide: 7 chapters + textbook map](docs/guide/README.md) · 🦀 [egmof-rs README](egmof-rs/README.md) · 🌐 [Related work and ecosystem](docs/RELATED_WORK_en.md)
 
 ---
 
@@ -675,7 +677,9 @@ EGMOF/
 │   └── various_dataset/        # 29 preset property configs (gas, transport, electronic)
 ├── docs/
 │   ├── figures/                # Paper figures (fig1..fig7)
-│   └── guide/                  # Study guide: zh/ and en/ (7 chapters each) + TEXTBOOKS.md
+│   ├── guide/                  # Study guide: zh/ and en/ (7 chapters each) + TEXTBOOKS.md
+│   ├── RELATED_WORK.md         # Related work and ecosystem (Chinese)
+│   └── RELATED_WORK_en.md      # Related work and ecosystem (English)
 ├── tests/                      # pytest: diffusion formulas, grammar golden file, WMSE selection, Zeo++ sa parsing
 ├── scripts/
 │   ├── download_task_ckpt.py   # Download all H2-uptake (18463) checkpoints: Desc2MOF, MOF2Desc, Prop2Desc, RF

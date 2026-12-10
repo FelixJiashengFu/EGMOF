@@ -5,6 +5,7 @@ from __future__ import annotations
 import types
 
 import numpy as np
+import pytest
 import torch
 
 from egmof.desc2mof import EOS_TOKEN
@@ -17,6 +18,13 @@ def test_cal_wmse_formula():
     pred = torch.tensor([[1.0, 2.0, 3.0]])
     tgt = torch.tensor([[1.0, 4.0, 3.0]])
     assert torch.allclose(cal_wmse(pred, tgt, [0.1, 0.8, 0.1]), torch.tensor([3.2]))
+
+
+@pytest.mark.parametrize("weights", [[0.0, 0.0], [-1.0, 2.0], [np.nan, 1.0]])
+def test_cal_wmse_rejects_invalid_weights(weights):
+    values = torch.zeros((1, 2))
+    with pytest.raises(ValueError, match="positive finite sum"):
+        cal_wmse(values, values, weights)
 
 
 class StubMOF2Desc(torch.nn.Module):
@@ -75,3 +83,19 @@ def test_valid_beam_at_or_above_wmse_target_fails():
     assert passed.empty  # 0.81 > 0.25, and 0.25 is not strictly below 0.25
     assert failed["filename"].tolist() == ["pcu+N101+E1", "pcu+N101+E1"]
     assert np.allclose(failed["wmse"].to_numpy(), [0.81, 0.25], atol=1e-6)
+
+
+def test_unguided_selection_returns_the_first_valid_beam_and_its_descriptors():
+    invalid = _seq("N101")
+    valid = _seq("N101", "E1")
+    target_data = types.SimpleNamespace(x=np.zeros((1, 2, 1), dtype=np.float32))
+    predictions = torch.tensor([[0.0, 0.0], [1.0, 2.0]])
+
+    passed, failed, _ = run_mof2desc_and_select(
+        StubMOF2Desc(predictions), [invalid, valid], target_data,
+        feature_size=2, topk=2, device="cpu", return_descriptor=True,
+        feature_names=["a", "b"],
+    )
+
+    assert failed.empty
+    assert passed.to_dict("records") == [{"filename": "pcu+N101+E1", "a": 1.0, "b": 2.0}]

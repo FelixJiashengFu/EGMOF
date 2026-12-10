@@ -25,24 +25,10 @@ jobs:
           uv run --no-project --with ruff ruff check --select E9,F63,F7 src tests
           uv run --no-project --with ruff ruff check tests src/egmof/cli.py main.py
 
+      - name: Install EGMOF and CPU PyTorch
+        run: |
+          python -m pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install -e . pytest
+
       - name: Run pytest
-        run: >
-          uv run --no-project
-          --with pytest
-          --with torch
-          --with lightning
-          --with numpy
-          --with pandas
-          --with pyyaml
-          --with omegaconf
-          --with scikit-learn
-          --with einops
-          --with transformers
-          --with selfies
-          --with tqdm
-          --with pymatgen
-          --with molSimplify
-          --with ase
-          --with rdkit
-          --with pormake
-          pytest -v
+        run: python -m pytest -v tests

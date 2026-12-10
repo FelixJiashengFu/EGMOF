@@ -7,13 +7,14 @@ import torch.nn as nn
 import torch.optim as optim
 import torch.nn.functional as F
 import lightning as pl
-from transformers import get_cosine_schedule_with_warmup, AutoModel
+from transformers import get_cosine_schedule_with_warmup
 from sklearn.metrics import (
     r2_score,
     mean_squared_error,
     mean_absolute_error,
     accuracy_score,
 )
+from ...constants import DEFAULT_DESC2MOF_FEATURE_NAME
 from .dataset import PAD_TOKEN, SEP_TOKEN, MOF_ENCODE_DICT, MOF_DECODE_DICT
 
 
@@ -41,7 +42,7 @@ class MOF2Desc(pl.LightningModule):
 
     def training_step(self, batch, batch_idx):
         y, token_ids, token_type_ids = batch
-        y = y.squeeze()
+        y = y.reshape(y.shape[0], -1)
         y_hat = self(token_ids, token_type_ids)
         loss = F.mse_loss(y_hat, y)
         self.log("train_loss", loss, sync_dist=True, on_epoch=True, on_step=False)
@@ -53,7 +54,7 @@ class MOF2Desc(pl.LightningModule):
     def validation_step(self, batch, batch_idx):
         y, token_ids, token_type_ids = batch
         batch_size = y.shape[0]
-        y = y.squeeze()
+        y = y.reshape(batch_size, -1)
         y_hat = self(token_ids, token_type_ids)
         loss = F.mse_loss(y_hat, y)
         output = {
@@ -89,7 +90,7 @@ class MOF2Desc(pl.LightningModule):
     def test_step(self, batch, batch_idx):
         y, token_ids, token_type_ids = batch
         batch_size = y.shape[0]
-        y = y.squeeze()
+        y = y.reshape(batch_size, -1)
         y_hat = self(token_ids, token_type_ids)
         loss = F.mse_loss(y_hat, y)
         output = {
@@ -119,9 +120,7 @@ class MOF2Desc(pl.LightningModule):
             "test/avg_test_r2score", r2, sync_dist=True, on_epoch=True, on_step=False
         )
 
-        feature_name_dir = self.config.get(
-            "feature_name_dir", f"{__mof2desc_dir__}/../desc2mof/data/feature_name.txt"
-        )
+        feature_name_dir = self.config.get("feature_name_dir", DEFAULT_DESC2MOF_FEATURE_NAME)
         with open(feature_name_dir, "r") as g:
             feature_names = [line.strip() for line in g.readlines()]
         r2_raw = r2_score(y_true_origin, y_pred_origin, multioutput="raw_values")

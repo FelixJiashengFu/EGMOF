@@ -1,19 +1,20 @@
+from __future__ import annotations
+
+import argparse
 import os
 import re
-import glob
 import shutil
 import subprocess
 import tarfile
 import urllib.request
 import warnings
 from pathlib import Path
-from tqdm.auto import tqdm
 
 import numpy as np
 import pandas as pd
-from pymatgen.io.cif import CifParser
+from tqdm.auto import tqdm
 
-from molSimplify.Informatics.MOF.MOF_descriptors import get_MOF_descriptors
+from egmof.descriptors.zeo_output import parse_sa_line, zeo_field
 
 __desc_dir__ = Path(__file__).parent.resolve()
 
@@ -62,7 +63,7 @@ def install_zeopp(force: bool = False) -> str:
         try:
             urllib.request.urlretrieve(ZEO_GITHUB_URL, src_tar)
             with tarfile.open(src_tar, "r:gz") as tar:
-                tar.extractall(zeopp_dir)
+                tar.extractall(zeopp_dir, filter="data")
         except Exception as err:
             raise RuntimeError(f"Failed to download/extract Zeo++: {err}") from err
         finally:
@@ -110,17 +111,17 @@ def ensure_zeopp() -> str:
 
 
 def cif_to_rac(cif_path: str, work_dir: str) -> pd.DataFrame:
+    from molSimplify.Informatics.MOF.MOF_descriptors import get_MOF_descriptors
+    from pymatgen.io.cif import CifParser, CifWriter
+
     os.makedirs(work_dir, exist_ok=True)
     primitive_dir = os.path.join(work_dir, "primitive")
     os.makedirs(primitive_dir, exist_ok=True)
 
     cif_name = Path(cif_path).name
-    cif_stem = cif_name.replace(".cif", "")
+    cif_stem = Path(cif_name).stem
 
-    s = CifParser(cif_path).get_structures()[0]
-    sprim = s.get_primitive_structure()
-    # Write CIF - use CifWriter with explicit file handling
-    from pymatgen.io.cif import CifWriter
+    sprim = CifParser(cif_path).parse_structures(primitive=True)[0]
 
     cif_path_out = os.path.join(primitive_dir, cif_name)
     with open(cif_path_out, "w") as f:
@@ -162,59 +163,55 @@ def cif_to_zeo(cif_path: str, zeopp_bin: str, work_dir: str) -> tuple[dict, dict
     if src_cif != staged_cif:
         shutil.copy2(src_cif, staged_cif)
 
-    sa_out = os.path.join(work_path, f"{cif_stem}.sa")
-    vol_out = os.path.join(work_path, f"{cif_stem}.vol")
-    res_out = os.path.join(work_path, f"{cif_stem}.res")
-
-    subprocess.run(
-        [zeopp_bin, "-ha", "-sa", "1.2", "1.2", "5000", str(staged_cif)],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        check=False,
-    )
-    subprocess.run(
-        [zeopp_bin, "-ha", "-vol", "1.2", "1.2", "50000", str(staged_cif)],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        check=False,
-    )
-    subprocess.run(
-        [zeopp_bin, "-ha", "-res", str(staged_cif)],
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        check=False,
-    )
+    zeopp_path = shutil.which(zeopp_bin)
+    if zeopp_path is None:
+        raise FileNotFoundError(f"Zeo++ executable not found: {zeopp_bin}")
+    zeopp_path = str(Path(zeopp_path).resolve())
+    sa_out = work_path / f"{cif_stem}.sa"
+    vol_out = work_path / f"{cif_stem}.vol"
+    res_out = work_path / f"{cif_stem}.res"
+    for output, flags in (
+        (sa_out, ["-sa", "1.2", "1.2", "5000"]),
+        (vol_out, ["-vol", "1.2", "1.2", "50000"]),
+        (res_out, ["-res"]),
+    ):
+        output.unlink(missing_ok=True)
+        result = subprocess.run(
+            [zeopp_path, "-ha", *flags, str(staged_cif)],
+            cwd=work_path,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            text=True,
+            check=False,
+        )
+        if result.returncode != 0 or not output.is_file():
+            raise RuntimeError(
+                f"Zeo++ {flags[0]} failed for {cif_name} "
+                f"(exit status {result.returncode}): "
+                f"{result.stderr.strip() or f'no usable {output.name} output'}"
+            )
 
     sa = {}
-    if os.path.exists(sa_out):
-        with open(sa_out) as f:
-            for line in f:
-                if "ASA_A^2:" in line:
-                    # sa in m^2/cm^3 (per volume), the unit of the training data
-                    from egmof.descriptors.zeo_output import parse_sa_line
-
-                    sa[cif_stem] = parse_sa_line(line)
+    with sa_out.open() as f:
+        for line in f:
+            if "ASA_A^2:" in line:
+                sa[cif_stem] = parse_sa_line(line)
 
     pv = {}
-    if os.path.exists(vol_out):
-        with open(vol_out) as f:
-            for line in f:
-                if "AV_Volume_fraction:" in line:
-                    name = cif_stem
-                    pv[name] = {"vf": line.split("AV_Volume_fraction:")[1].split()[0]}
+    with vol_out.open() as f:
+        for line in f:
+            if "AV_Volume_fraction:" in line:
+                pv[cif_stem] = {"vf": zeo_field(line, "AV_Volume_fraction")}
 
     res = {}
-    if os.path.exists(res_out):
-        with open(res_out) as f:
-            for line in f:
-                parts = line.split()
-                if len(parts) >= 4:
-                    name = Path(parts[0]).stem
-                    res[name] = {
-                        "di": parts[1],
-                        "df": parts[2],
-                        "dif": parts[3],
-                    }
+    with res_out.open() as f:
+        for line in f:
+            parts = line.rsplit(maxsplit=3)
+            if len(parts) == 4:
+                res[cif_stem] = {"di": parts[1], "df": parts[2], "dif": parts[3]}
+
+    if not (sa and pv and res):
+        raise ValueError(f"Incomplete Zeo++ descriptor output for {cif_name}")
 
     return sa, pv, res
 
@@ -254,12 +251,8 @@ def get_all_descriptors(
     if not rac_only:
         if zeopp_bin is None:
             zeopp_bin = ensure_zeopp()
-        elif (
-            zeopp_bin and not os.path.exists(zeopp_bin) and not shutil.which(zeopp_bin)
-        ):
-            print(f"[WARNING] zeopp_bin not found: {zeopp_bin}")
-            print("[INFO] Falling back to RAC-only mode")
-            use_zeopp = False
+        elif shutil.which(zeopp_bin) is None:
+            raise FileNotFoundError(f"Zeo++ executable not found: {zeopp_bin}")
 
     if cif_path:
         cif_files = [cif_path]
@@ -363,21 +356,23 @@ def _rename_rac_columns(df: pd.DataFrame) -> pd.DataFrame:
     return df.rename(columns=rename_map)
 
 
-if __name__ == "__main__":
-    import argparse
-
+def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(
         description="Calculate RAC + ZEO descriptors from CIF files"
     )
-    parser.add_argument("--cif", help="Single CIF file path")
-    parser.add_argument("--cif_dir", help="Directory containing CIF files")
+    inputs = parser.add_mutually_exclusive_group()
+    inputs.add_argument("--cif", help="Single CIF file path")
+    inputs.add_argument("--cif_dir", help="Directory containing CIF files")
     parser.add_argument("--zeopp_bin", help="Path to zeo++ network binary")
     parser.add_argument("--output", help="Output CSV path")
-    args = parser.parse_args()
+    parser.add_argument("--rac-only", action="store_true", help="Skip Zeo++ calculations")
+    args = parser.parse_args(argv)
 
     cif_dir_default = str(__desc_dir__ / "cif_opt")
     output_default = str(__desc_dir__ / "examples" / "descriptors.csv")
-    cif_dir_arg = args.cif_dir or cif_dir_default
+    cif_dir_arg = args.cif_dir
+    if args.cif is None and cif_dir_arg is None:
+        cif_dir_arg = cif_dir_default
     output_arg = args.output or output_default
 
     result = get_all_descriptors(
@@ -385,5 +380,10 @@ if __name__ == "__main__":
         cif_dir=cif_dir_arg,
         zeopp_bin=args.zeopp_bin,
         output_path=output_arg,
+        rac_only=args.rac_only,
     )
     print(f"[OK] {len(result)} rows, {len(result.columns)} columns")
+
+
+if __name__ == "__main__":
+    main()

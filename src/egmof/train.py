@@ -4,8 +4,7 @@ import numpy as np
 import pandas as pd
 from torch.utils.data import DataLoader
 from lightning.pytorch import Trainer, seed_everything
-import lightning as pl
-from lightning.pytorch import callbacks as pl_callbacks
+import lightning.pytorch as pl
 
 from .desc2mof import Scaler, Desc2MOF as Desc2MOFModel
 from .mof2desc import MOF2Desc as MOF2DescModel
@@ -105,18 +104,21 @@ def create_mof2desc_dataloaders(
         scaled=True,
         scaler=scaler,
         feature_name_dir=feature_name_dir,
+        max_len=config.get("max_token_len", 512),
     )
     valid_data = MOF2DescCSVDataset(
         valid_dir,
         scaled=True,
         scaler=scaler,
         feature_name_dir=feature_name_dir,
+        max_len=config.get("max_token_len", 512),
     )
     test_data = MOF2DescCSVDataset(
         test_dir,
         scaled=True,
         scaler=scaler,
         feature_name_dir=feature_name_dir,
+        max_len=config.get("max_token_len", 512),
     )
 
     train_loader = DataLoader(
@@ -148,7 +150,7 @@ def train_desc2mof(
     val_dir: str | Path,
     test_dir: str | Path,
     accelerator: str = "gpu",
-    devices: int = 1,
+    devices: int | list[int] = 1,
     max_epochs: int = 200,
     log_dir: str = "./logs_desc2mof",
     ckpt_dir: str = "./ckpt_desc2mof",
@@ -191,12 +193,14 @@ def train_desc2mof(
     os.makedirs(log_dir, exist_ok=True)
     logger = pl.loggers.TensorBoardLogger(log_dir, name=f"desc2mof")
 
-    strategy = "ddp_find_unused_parameters_true"
+    num_devices = devices if isinstance(devices, int) else len(devices)
+    num_nodes = config.get("num_nodes", 1)
+    strategy = "ddp_find_unused_parameters_true" if num_devices > 1 or num_nodes > 1 else "auto"
 
     trainer = Trainer(
         accelerator=accelerator,
         devices=devices,
-        num_nodes=config.get("num_nodes", 1),
+        num_nodes=num_nodes,
         max_epochs=max_epochs,
         logger=logger,
         benchmark=True,
@@ -218,7 +222,7 @@ def train_mof2desc(
     valid_dir: str | Path,
     test_dir: str | Path,
     accelerator: str = "gpu",
-    devices: int = 1,
+    devices: int | list[int] = 1,
     max_epochs: int = 500,
     log_dir: str = "./logs_mof2desc",
     ckpt_dir: str = "./ckpt_mof2desc",
@@ -261,12 +265,14 @@ def train_mof2desc(
     os.makedirs(log_dir, exist_ok=True)
     logger = pl.loggers.TensorBoardLogger(log_dir, name=f"mof2desc")
 
-    strategy = "ddp_find_unused_parameters_true"
+    num_devices = devices if isinstance(devices, int) else len(devices)
+    num_nodes = config.get("num_nodes", 1)
+    strategy = "ddp_find_unused_parameters_true" if num_devices > 1 or num_nodes > 1 else "auto"
 
     trainer = Trainer(
         accelerator=accelerator,
         devices=devices,
-        num_nodes=config.get("num_nodes", 1),
+        num_nodes=num_nodes,
         max_epochs=max_epochs,
         logger=logger,
         benchmark=True,

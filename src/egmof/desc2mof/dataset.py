@@ -7,6 +7,7 @@ import numpy as np
 from pathlib import Path
 from torch.utils.data import Dataset
 from . import __desc2mof_dir__
+from ..constants import DEFAULT_DESC2MOF_FEATURE_NAME
 from sklearn.preprocessing import StandardScaler
 from collections import defaultdict
 
@@ -19,7 +20,7 @@ class CSVDataset(Dataset):
     Transformer target sequences (Y) from a CSV file. 
     Applies standard scaling to the descriptor features.
     """
-    def __init__(self, direc, max_len = 512, scaled = True, scaler = None, feature_name_dir =f'{__desc2mof_dir__}/../data/feature_name.txt'):
+    def __init__(self, direc, max_len=512, scaled=True, scaler=None, feature_name_dir=DEFAULT_DESC2MOF_FEATURE_NAME):
         """
         Args:
             direc (str): Path to the CSV file containing data.
@@ -159,7 +160,7 @@ class MOFGenDataset(Dataset):
     It only loads and preprocesses descriptor features (X), 
     as target sequences (Y) are not needed.
     """
-    def __init__(self, direc, max_len = 512, scaled = True, scaler = None, feature_name_dir =f'{__desc2mof_dir__}/../data/feature_name.txt'):
+    def __init__(self, direc, max_len=512, scaled=True, scaler=None, feature_name_dir=DEFAULT_DESC2MOF_FEATURE_NAME):
         """
         Args:
             direc (str): Path to the CSV file containing data.
@@ -176,7 +177,7 @@ class MOFGenDataset(Dataset):
         super().__init__()
 
         # import CSV file
-        if isinstance(direc, str):
+        if isinstance(direc, (str, Path)):
             direc_path = Path(direc).resolve()
             if not direc_path.exists():
                 raise ValueError(f'{direc} does not exist.')
@@ -185,7 +186,7 @@ class MOFGenDataset(Dataset):
         elif isinstance(direc, pd.DataFrame):
             self.data = direc.copy()
         else:
-            raise TypeError("`direc` must be a filepath (str) or a pandas DataFrame.")
+            raise TypeError("`direc` must be a file path or a pandas DataFrame.")
 
         with open(feature_name_dir, 'r') as g:
             self.feature_names = [line.strip() for line in g.readlines()]

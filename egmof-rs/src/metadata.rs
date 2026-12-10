@@ -17,8 +17,10 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
 
-use anyhow::{bail, Context, Result};
+use anyhow::{bail, ensure, Context, Result};
 use serde::Deserialize;
+
+use crate::diffusion::BetaScheduler;
 
 /// Default numerical guard used by every Python `Scaler` class in EGMOF.
 pub const DEFAULT_EPS: f32 = 1e-6;
@@ -126,8 +128,31 @@ impl ScalerConfig {
                 self.std.len()
             );
         }
+        check_normalization(name, &self.mean, &self.std, self.eps)?;
+        ensure!(
+            self.target_mean.is_finite() && valid_std(self.target_std, self.eps),
+            "{name}: invalid target mean or standard deviation"
+        );
         Ok(())
     }
+}
+
+fn valid_std(std: f32, eps: f32) -> bool {
+    std.is_finite() && std >= 0.0 && (std + eps).is_finite() && std + eps > 0.0
+}
+
+fn check_normalization(name: &str, mean: &[f32], std: &[f32], eps: f32) -> Result<()> {
+    ensure!(
+        eps.is_finite() && eps >= 0.0,
+        "{name}: epsilon must be finite and nonnegative"
+    );
+    for (i, (&m, &s)) in mean.iter().zip(std).enumerate() {
+        ensure!(
+            m.is_finite() && valid_std(s, eps),
+            "{name}: invalid mean or standard deviation at feature {i}"
+        );
+    }
+    Ok(())
 }
 
 pub fn standard_encode(
@@ -172,9 +197,47 @@ pub struct DiffusionConfig {
     pub scheduler_mode: String,
     pub beta_start: f32,
     pub beta_end: f32,
+    /// Checkpoint beta coefficients for timesteps 1..=T. Older exports omit this field.
+    #[serde(default)]
+    pub betas: Option<Vec<f32>>,
     /// Descriptor length after zero-padding to a multiple of `dim_mults[-1]` (183 → 184).
     #[serde(default = "default_padded_dim")]
     pub padded_dim: usize,
+}
+
+impl DiffusionConfig {
+    fn check(&self) -> Result<()> {
+        match &self.betas {
+            Some(betas) => {
+                ensure!(
+                    betas.len() == self.timestep,
+                    "Diffusion beta list has {} entries, expected {}",
+                    betas.len(),
+                    self.timestep
+                );
+                BetaScheduler::check_betas(betas)
+            }
+            None => BetaScheduler::check_parameters(
+                self.timestep,
+                &self.scheduler_mode,
+                self.beta_start,
+                self.beta_end,
+            ),
+        }
+    }
+
+    pub fn scheduler(&self) -> Result<BetaScheduler> {
+        self.check()?;
+        match &self.betas {
+            Some(betas) => BetaScheduler::from_betas(betas),
+            None => BetaScheduler::new(
+                self.timestep,
+                &self.scheduler_mode,
+                self.beta_start,
+                self.beta_end,
+            ),
+        }
+    }
 }
 
 /// Human-readable description of the conditioned property (optional; older exports lack it).
@@ -204,6 +267,12 @@ pub struct Metadata {
     pub prop2desc_scaler: ScalerConfig,
     pub sk_scaler: ScalerConfig,
     pub feature_importances: Vec<f32>,
+    /// Provenance of the WMSE weights (missing in older exports).
+    #[serde(default)]
+    pub feature_importances_source: Option<String>,
+    /// Maximum target sequence length supported by the exported Desc2MOF decoder.
+    #[serde(default)]
+    pub decoder_max_positions: Option<usize>,
     pub diffusion: DiffusionConfig,
     #[serde(default)]
     pub bb2selfies: HashMap<String, String>,
@@ -246,6 +315,12 @@ impl Metadata {
 
     /// Fail early, with a readable message, on a metadata file that does not match the models.
     pub fn check(&self) -> Result<()> {
+        if let Some(max_positions) = self.decoder_max_positions {
+            ensure!(
+                max_positions > 0 && i64::try_from(max_positions).is_ok(),
+                "decoder_max_positions must be positive and fit in an ONNX dimension"
+            );
+        }
         let dim = self.desc_dim();
         if dim == 0 {
             bail!("desc2mof_mean is empty");
@@ -256,12 +331,24 @@ impl Metadata {
                 self.desc2mof_std.len()
             );
         }
+        check_normalization(
+            "desc2mof",
+            &self.desc2mof_mean,
+            &self.desc2mof_std,
+            self.desc2mof_eps,
+        )?;
         if self.feature_importances.len() != dim {
             bail!(
                 "feature_importances has length {}, expected {dim}",
                 self.feature_importances.len()
             );
         }
+        ensure!(
+            self.feature_importances
+                .iter()
+                .all(|w| w.is_finite() && *w >= 0.0),
+            "feature_importances must be finite and nonnegative"
+        );
         self.prop2desc_scaler.check("prop2desc_scaler", dim)?;
         self.sk_scaler.check("sk_scaler", dim)?;
         if self.vocab_decode.len() != self.vocab_size {
@@ -277,18 +364,75 @@ impl Metadata {
                 self.diffusion.padded_dim
             );
         }
-        let v = self.vocab_size as i64;
+        self.diffusion.check()?;
+        self.check_vocabulary()
+    }
+
+    fn check_vocabulary(&self) -> Result<()> {
+        let v =
+            i64::try_from(self.vocab_size).context("Vocabulary size exceeds the token ID range")?;
+        let st = &self.special_tokens;
+        let special = [st.pad, st.sos, st.eos, st.sep];
+        for (i, &token) in special.iter().enumerate() {
+            ensure!(
+                (0..v).contains(&token),
+                "Special token {token} is outside the vocabulary"
+            );
+            ensure!(
+                !special[..i].contains(&token),
+                "Duplicate special token {token}"
+            );
+        }
         let r = &self.ranges;
-        for (name, s, e) in [
+        let ranges = [
             ("topo", r.topo_start, r.topo_end),
             ("node", r.node_start, r.node_end),
             ("edge", r.edge_start, r.edge_end),
             ("selfies", r.selfies_start, r.selfies_end),
             ("cn", r.cn_start, r.cn_end),
-        ] {
+        ];
+        for (i, &(name, s, e)) in ranges.iter().enumerate() {
             if !(0 <= s && s <= e && e <= v) {
                 bail!("token range {name} = [{s}, {e}) is outside the vocabulary (size {v})");
             }
+            ensure!(
+                !special.iter().any(|id| (s..e).contains(id)),
+                "Token range {name} contains a special token"
+            );
+            if s != e {
+                for &(other, start, end) in &ranges[..i] {
+                    ensure!(
+                        start == end || e <= start || end <= s,
+                        "Token ranges {name} and {other} overlap"
+                    );
+                }
+            }
+        }
+        ensure!(
+            (0..v).contains(&self.lr_token_id),
+            "Lr token is outside the vocabulary"
+        );
+        if r.selfies_start != r.selfies_end {
+            ensure!(
+                r.is_selfies(self.lr_token_id),
+                "Lr token must be inside the SELFIES range"
+            );
+        }
+        for (key, cns) in &self.topo_cn_dict {
+            let id = token_id("topo_cn_dict", key)?;
+            ensure!(
+                r.is_topology(id) && !cns.is_empty() && cns.iter().all(|&cn| cn > 0),
+                "Invalid topology token or coordination numbers in topo_cn_dict[{key}]"
+            );
+        }
+        for (key, cn) in &self.bb_cn_dict {
+            let id = token_id("bb_cn_dict", key)?;
+            let is_bb = (r.node_start..r.node_end).contains(&id)
+                || (r.edge_start..r.edge_end).contains(&id);
+            ensure!(
+                is_bb && *cn > 0,
+                "Invalid building-block token or coordination number in bb_cn_dict[{key}]"
+            );
         }
         Ok(())
     }
@@ -330,6 +474,17 @@ impl Metadata {
             .map(|p| p.unit.as_str())
             .unwrap_or("")
     }
+}
+
+fn token_id(table: &str, key: &str) -> Result<i64> {
+    let id = key
+        .parse::<i64>()
+        .with_context(|| format!("{table} contains invalid token ID {key:?}"))?;
+    ensure!(
+        id.to_string() == key,
+        "{table} contains noncanonical token ID {key:?}"
+    );
+    Ok(id)
 }
 
 #[cfg(test)]
@@ -423,5 +578,45 @@ mod tests {
         let mut sc = scaler();
         sc.mode = "minmax".into();
         assert!(sc.check("x", 3).is_err());
+    }
+
+    #[test]
+    fn metadata_accepts_the_checkpoint_schedule_and_legacy_parameters() {
+        let mut m = tiny_meta(DEFAULT_EPS);
+        let legacy = m.diffusion.scheduler().unwrap();
+        assert_eq!(legacy.timestep, 10);
+        assert_eq!(legacy.betas[1], 1e-4);
+
+        m.diffusion.scheduler_mode = "explicit".into();
+        m.diffusion.betas = Some(vec![0.05, 0.2]);
+        assert!(
+            m.check().is_err(),
+            "beta count must match the timestep count"
+        );
+        m.diffusion.timestep = 2;
+        m.check().unwrap();
+        assert_eq!(m.diffusion.scheduler().unwrap().betas, [0.0, 0.05, 0.2]);
+    }
+
+    #[test]
+    fn metadata_rejects_unusable_scaling_and_vocabulary() {
+        let mut m = tiny_meta(DEFAULT_EPS);
+        m.desc2mof_eps = 0.0;
+        assert!(m.check().is_err(), "constant feature needs nonzero epsilon");
+
+        let mut m = tiny_meta(DEFAULT_EPS);
+        m.feature_importances[0] = -1.0;
+        assert!(
+            m.check().is_err(),
+            "negative WMSE weights can invert rankings"
+        );
+
+        let mut m = tiny_meta(DEFAULT_EPS);
+        m.special_tokens.eos = m.special_tokens.sos;
+        assert!(m.check().is_err(), "special IDs must be distinct");
+
+        let mut m = tiny_meta(DEFAULT_EPS);
+        m.decoder_max_positions = Some(0);
+        assert!(m.check().is_err(), "decoder capacity must be positive");
     }
 }

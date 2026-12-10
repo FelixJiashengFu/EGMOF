@@ -1,4 +1,4 @@
-# EGMOF: Efficient Generative Model for Metal-Organic Frameworks (v.0.0.2)
+# EGMOF: Efficient Generative Model for Metal-Organic Frameworks
 
 [![arXiv](https://img.shields.io/badge/arXiv-2511.03122-b31b1b.svg)](https://arxiv.org/abs/2511.03122)
 [![Nature Communications](https://img.shields.io/badge/Nature%20Communications-10.1038%2Fs41467--026--79640--0-0077B5.svg)](https://doi.org/10.1038/s41467-026-79640-0)
@@ -20,7 +20,7 @@ EGMOF is a PyTorch Lightning-based hybrid Diffusion–Transformer framework for 
 
 > 📚 **Study guide**: [`docs/guide/`](docs/guide/README.md) walks through EGMOF in 7 bilingual chapters (chemistry, machine learning, engineering), maps every concept to a specific textbook chapter ([textbook map](docs/guide/TEXTBOOKS.md)), and includes derivations, worked examples and exercises. This README says *what*; the guide says *why* and *how to check it*.
 >
-> 🦀 **Rust inference engine**: [`egmof-rs/`](egmof-rs/README.md) exports the three networks to ONNX, re-implements sampling, beam search, grammar validation and selection in Rust, and checks them token for token against golden files produced by the original Python code ([Chapter 7](docs/guide/en/07-rust-engine.md)).
+> 🦀 **Rust inference engine**: [`egmof-rs/`](egmof-rs/README.md) runs exported ONNX models with batched inference, optional grammar-constrained decoding, DDPM and configurable stochastic DDIM. The default beam search is checked token for token against PyTorch. See the [Rust engine guide](egmof-rs/README.md) and [Chapter 7](docs/guide/en/07-rust-engine.md).
 >
 > 🌐 **Related work and ecosystem**: [`docs/RELATED_WORK_en.md`](docs/RELATED_WORK_en.md) places EGMOF in the landscape of MOF generation and inverse design: related methods, metric definitions, datasets, evaluation tools, the tool chain and hydrogen-storage targets, each with its source.
 
@@ -433,12 +433,14 @@ For any token sequence containing `[Lr]` connection points:
 ### 8.1 Installation
 
 ```bash
-git clone https://github.com/Yeonghun1675/EGMOF.git
+git clone https://github.com/FelixJiashengFu/EGMOF.git
 cd EGMOF
 uv sync
 ```
 
 ### 8.2 Download Checkpoints
+
+For H₂ uptake only, use `scripts/download_task_ckpt.py` to fetch that task's weights. The published H₂ random forest was serialized with scikit-learn 1.6.1. [Rust export and inference guide](egmof-rs/README.md)
 
 ```python
 from egmof import (
@@ -465,8 +467,8 @@ All checkpoints are hosted on Zenodo ([`https://zenodo.org/records/19362907`](ht
 | :--- | :---: | :--- |
 | `desc2mof_best.ckpt` | 79 MB | `checkpoints/desc2mof/desc2mof_best.ckpt` |
 | `mof2desc_best.ckpt` | 29 MB | `checkpoints/mof2desc/mof2desc_best.ckpt` |
-| `prop2desc_ckpt.zip` | 3.0 GB | Extracted task checkpoints for `Prop2Desc` |
-| `rf_ckpt.zip` | 3.5 GB | Extracted Random Forest `.pkl` surrogate models |
+| `prop2desc_ckpt.zip` | 3.0 GB | `checkpoints/prop2desc_ckpt/` |
+| `rf_ckpt.zip` | 3.5 GB | `checkpoints/rf_ckpt/` |
 
 If checkpoints are missing, EGMOF raises a `FileNotFoundError` with download instructions:
 

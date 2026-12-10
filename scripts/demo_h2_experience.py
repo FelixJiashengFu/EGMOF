@@ -1,33 +1,33 @@
 from __future__ import annotations
 
-import sys
+import argparse
 import time
-import types
 from pathlib import Path
 
 import numpy as np
 import torch
 
-# Allow inference on Windows without conda-only openbabel/molSimplify
-if "egmof.descriptors.get_all_descriptors" not in sys.modules:
-    _stub = types.ModuleType("egmof.descriptors.get_all_descriptors")
-    _stub.get_all_descriptors = None
-    sys.modules["egmof.descriptors.get_all_descriptors"] = _stub
-
 from egmof import EGMOF
-from egmof.constants import DEFAULT_DESC2MOF_FEATURE_NAME
 from egmof.generate import run_desc2mof, run_mof2desc_and_select
 
 
 def main() -> None:
     root = Path(__file__).resolve().parent.parent
+    parser = argparse.ArgumentParser(description="Run the 25 g/L hydrogen uptake demo")
+    parser.add_argument("--num-samples", type=int, default=64)
+    parser.add_argument("--device", choices=("cpu", "cuda"))
+    parser.add_argument("--output", type=Path, default=root / "output" / "py_h2_25.csv")
+    args = parser.parse_args()
+    if args.num_samples < 1:
+        parser.error("--num-samples must be positive")
+    if args.device == "cuda" and not torch.cuda.is_available():
+        parser.error("CUDA is not available")
+
     prop_ckpt = root / "checkpoints" / "prop2desc" / "h2uptake_18463_best.ckpt"
     prop_cfg = root / "config" / "h2uptake" / "18463.yaml"
     rf_ckpt = root / "checkpoints" / "rf" / "model_h2uptake_18463.pickle"
-    out_dir = root / "output"
-    out_dir.mkdir(parents=True, exist_ok=True)
 
-    device = "cuda" if torch.cuda.is_available() else "cpu"
+    device = args.device or ("cuda" if torch.cuda.is_available() else "cpu")
     print(f"[INFO] Device: {device}" + (f" ({torch.cuda.get_device_name(0)})" if device == "cuda" else ""))
 
     t_load0 = time.perf_counter()
@@ -42,12 +42,13 @@ def main() -> None:
     t_load = time.perf_counter() - t_load0
     print(f"[TIME] Model loading: {t_load:.3f} s")
 
-    num_samples = 64
+    num_samples = args.num_samples
     target_value = 25.0
     topk = 5
     wmse_target = 0.5
     batch_size = 16
 
+    egmof.prop2desc.eval()
     if device == "cuda":
         torch.cuda.synchronize()
     t0 = time.perf_counter()
@@ -69,7 +70,7 @@ def main() -> None:
         target_desc=desc_samples,
         scaler=egmof._desc2mof_scaler,
         feature_names=egmof._desc2mof_feature_names,
-        feature_name_dir=DEFAULT_DESC2MOF_FEATURE_NAME,
+        feature_name_dir=egmof._desc2mof_feature_name_path,
         topk=topk,
         temperature=1.0,
         batch_size=batch_size,
@@ -87,7 +88,7 @@ def main() -> None:
         model=egmof.mof2desc,
         all_output=all_output,
         target_data=target_data,
-        feature_size=183,
+        feature_size=len(egmof._desc2mof_feature_names),
         weights=egmof._sk_feature_importances,
         sk_model=egmof.sk_model,
         sk_scaler=egmof._sk_scaler,
@@ -104,11 +105,12 @@ def main() -> None:
     t_mof2desc = time.perf_counter() - t2
     t_total = t_prop2desc + t_desc2mof + t_mof2desc
 
-    out_csv = out_dir / "py_h2_25.csv"
+    out_csv = args.output
+    out_csv.parent.mkdir(parents=True, exist_ok=True)
     df_valid.to_csv(out_csv, index=False)
 
-    print("\n=== Python PyTorch (RTX 2080) Timing ===")
-    print(f"Prop2Desc (1000-step DDPM): {t_prop2desc:.3f} s")
+    print(f"\n=== Python PyTorch ({device}) Timing ===")
+    print(f"Prop2Desc ({egmof.prop2desc.timestep}-step DDPM): {t_prop2desc:.3f} s")
     print(f"Desc2MOF  (Beam k={topk})     : {t_desc2mof:.3f} s")
     print(f"MOF2Desc  (+WMSE + RF)    : {t_mof2desc:.3f} s")
     print(f"Total Generation Time     : {t_total:.3f} s")

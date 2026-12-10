@@ -78,14 +78,13 @@ class Datamodule(LightningDataModule):
 
     def setup(self, stage: Optional[str] = None) -> None:
         """Create datasets for the given stage ('fit'/'validate'/'test')."""
-        if stage in (None, "fit"):
+        if stage in (None, "fit") and self.train_dataset is None:
             self.set_train_dataset()
+
+        if stage in (None, "fit", "validate") and self.val_dataset is None:
             self.set_val_dataset()
 
-        if stage in (None, "validate"):
-            self.set_val_dataset()
-
-        if stage in (None, "test"):
+        if stage in (None, "test") and self.test_dataset is None:
             self.set_test_dataset()
 
         self.collate_fn = getattr(self.dataset_cls, "collate", None)

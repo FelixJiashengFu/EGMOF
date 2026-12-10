@@ -5,6 +5,7 @@ import shutil
 import selfies
 import argparse
 import subprocess
+from pathlib import Path
 from rdkit import Chem
 from rdkit.Chem import AllChem
 from rdkit.Geometry import Point3D
@@ -53,7 +54,7 @@ def get_placeholder_indices(mol):
     Return atom indices corresponding to placeholder atoms (e.g., Lr).
     These will be restored after geometry optimization.
     """
-    return [a.GetIdx() for a in mol.GetAtoms() if a.GetSymbol() in PLACEHOLDERS]
+    return [a.GetIdx() for a in mol.GetAtoms() if a.GetSymbol() == PLACEHOLDERS]
 
 
 def replace_placeholder_with_H(mol):
@@ -85,17 +86,29 @@ def load_xyz_to_conformer(mol, xyz_path, confId):
     Assumes atom ordering matches exactly.
     """    
     conf = mol.GetConformer(confId)
-    with open(xyz_path, "r") as f:
+    with open(xyz_path, encoding="utf-8") as f:
         lines = f.readlines()
 
+    if len(lines) < 2:
+        raise ValueError(f"Incomplete XYZ header in {xyz_path}")
     n = int(lines[0].strip())
     body = lines[2:2 + n]
     if n != mol.GetNumAtoms():
         raise ValueError(f"XYZ atom count ({n}) != mol atom count ({mol.GetNumAtoms()})")
+    if len(body) != n:
+        raise ValueError(f"Incomplete XYZ coordinates in {xyz_path}")
 
+    coordinates = []
     for i, line in enumerate(body):
         parts = line.split()
+        expected_symbol = mol.GetAtomWithIdx(i).GetSymbol()
+        if len(parts) < 4 or parts[0].capitalize() != expected_symbol:
+            raise ValueError(f"Expected {expected_symbol} on XYZ atom line {i + 1}")
         x, y, z = map(float, parts[1:4])
+        if not all(map(math.isfinite, (x, y, z))):
+            raise ValueError(f"Non-finite coordinates on XYZ atom line {i + 1}")
+        coordinates.append((x, y, z))
+    for i, (x, y, z) in enumerate(coordinates):
         conf.SetAtomPosition(i, (x, y, z))
 
 
@@ -169,11 +182,12 @@ def run_xtb_tight(
     -------
     Path to xtbopt.xyz
     """
-    if shutil.which(xtb_bin) is None:
-        raise FileNotFoundError("xtb executable not found in PATH.")
+    executable = shutil.which(xtb_bin)
+    if executable is None:
+        raise FileNotFoundError(f"xTB executable not found: {xtb_bin}")
 
     cmd = [
-        xtb_bin, xyz_filename,
+        str(Path(executable).resolve()), xyz_filename,
         "--gfn", str(int(gfn)),
         "--opt", "tight",
         "--chrg", str(int(charge)),
@@ -189,6 +203,8 @@ def run_xtb_tight(
         # xTB: --gbsa water  or  --alpb methanol
         cmd += [f"--{m}", str(solvent)]
 
+    xtbopt = Path(run_dir) / "xtbopt.xyz"
+    xtbopt.unlink(missing_ok=True)
     proc = subprocess.run(
         cmd,
         cwd=run_dir,
@@ -201,13 +217,10 @@ def run_xtb_tight(
     with open(out_path, "w") as f:
         f.write(proc.stdout)
 
-    xtbopt = os.path.join(run_dir, "xtbopt.xyz")
-    if proc.returncode != 0 or not os.path.exists(xtbopt):
+    if proc.returncode != 0 or not xtbopt.is_file():
         raise RuntimeError(f"xTB optimization failed. See {out_path}")
     
     if cleanup:
-        # NOTE: xtb.out is the captured stdout (we created it), and xtbopt.xyz is the main result.
-        # You asked to delete both too; if you want to KEEP xtbopt.xyz, remove it from this list.
         files_to_remove = [
             ".xtboptok",
             "charges",
@@ -221,16 +234,8 @@ def run_xtb_tight(
         ]
 
         for name in files_to_remove:
-            p = os.path.join(run_dir, name)
-            try:
-                if os.path.isdir(p):
-                    shutil.rmtree(p)
-                elif os.path.exists(p):
-                    os.remove(p)
-            except Exception:
-                # Best-effort cleanup: ignore deletion errors (e.g., permissions, in-use)
-                pass
-    return xtbopt
+            (Path(run_dir) / name).unlink(missing_ok=True)
+    return str(xtbopt)
 
 
 def run_uff_opt(mol, confId=0, maxIters=2000):
@@ -243,12 +248,10 @@ def run_uff_opt(mol, confId=0, maxIters=2000):
         raise RuntimeError("UFF force field could not be constructed (missing parameters?).")
 
     ff.Initialize()
-    ff.Minimize(maxIts=int(maxIters))
+    status = ff.Minimize(maxIts=int(maxIters))
     energy = float(ff.CalcEnergy())
 
-    # RDKit UFFOptimizeMolecule는 수렴 여부를 int로 주기도 하는데
-    # 여기선 간단히 에너지만 반환하고, 필요하면 추가로 체크 로직 넣을 수 있음
-    return True, energy
+    return status == 0, energy
 
 
 def run_mmff94_opt(mol, confId=0, maxIters=2000, variant="MMFF94"):
@@ -269,9 +272,9 @@ def run_mmff94_opt(mol, confId=0, maxIters=2000, variant="MMFF94"):
         raise RuntimeError("MMFF force field could not be constructed.")
 
     ff.Initialize()
-    ff.Minimize(maxIts=int(maxIters))
+    status = ff.Minimize(maxIts=int(maxIters))
     energy = float(ff.CalcEnergy())
-    return True, energy
+    return status == 0, energy
 
 
 def normalize_run_dir(run_dir: str) -> str:

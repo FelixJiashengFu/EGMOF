@@ -5,16 +5,11 @@ use std::time::Instant;
 
 use anyhow::{bail, Context, Result};
 use clap::{Parser, Subcommand, ValueEnum};
-use ort::environment::Environment;
-use ort::ep;
-use ort::session::builder::GraphOptimizationLevel;
-use ort::session::Session;
-
-use egmof_rs::beam::{generate_beam, BeamConfig, DECODER_MAX_POSITIONS};
-use egmof_rs::diffusion::{sample_descriptors, BetaScheduler, SamplerKind};
+use egmof_rs::beam::{BeamConfig, DECODER_MAX_POSITIONS};
+use egmof_rs::diffusion::{DiffusionOptions, SamplerKind};
+use egmof_rs::engine::{Device, Engine, EngineOptions, GenerateConfig};
 use egmof_rs::metadata::Metadata;
-use egmof_rs::validator::{check, decode_token2mof, novel_linker_count, validate_batch};
-use egmof_rs::wmse::run_mof2desc_and_select;
+use egmof_rs::validator::{check, decode_token2mof, novel_linker_count};
 
 #[derive(Parser)]
 #[command(
@@ -53,22 +48,30 @@ enum Commands {
         /// Number of descriptor samples to generate
         #[arg(long, default_value_t = 64)]
         num_samples: usize,
-        /// Diffusion sampler (ddpm=1000 steps, ddim=fast sub-sampled steps)
+        /// Maximum samples processed together (defaults to all samples)
+        #[arg(long)]
+        batch_size: Option<usize>,
+        /// Diffusion sampler (ddpm=full schedule, ddim=fast sub-sampled steps)
         #[arg(long, value_enum, default_value_t = SamplerArg::Ddim)]
         sampler: SamplerArg,
         /// Number of denoising steps (used by ddim; ddpm uses full schedule)
         #[arg(long, default_value_t = 50)]
         steps: usize,
+        /// DDIM noise scale in [0, 1]. Zero uses deterministic updates.
+        #[arg(long, default_value_t = 0.0)]
+        ddim_eta: f32,
         /// Beam search width
         #[arg(long, default_value_t = 5)]
         topk: usize,
+        /// Restrict beam continuations to the canonical MOF token grammar
+        #[arg(long)]
+        constrain_grammar: bool,
         /// Sampling temperature for Desc2MOF beam search
         #[arg(long, default_value_t = 1.0)]
         temperature: f32,
-        /// Maximum number of generated tokens (Python default 512; the longest library
-        /// SELFIES block alone has 298 tokens, and 7 of 40 golden library MOFs exceed 64)
-        #[arg(long, default_value_t = 512)]
-        max_len: usize,
+        /// Maximum generated tokens (defaults to the exported decoder capacity, legacy 512)
+        #[arg(long)]
+        max_len: Option<usize>,
         /// GNMT length-penalty exponent for ranking beams; 0 = off (Python default).
         /// The pre-parity egmof-rs used 0.6.
         #[arg(long, default_value_t = 0.0)]
@@ -79,6 +82,9 @@ enum Commands {
         /// Execution provider preference
         #[arg(long, value_enum, default_value_t = DeviceArg::Cpu)]
         device: DeviceArg,
+        /// ONNX Runtime intra-op threads per session
+        #[arg(long, default_value_t = 4)]
+        threads: usize,
         /// RNG seed
         #[arg(long, default_value_t = 42)]
         seed: u64,
@@ -110,48 +116,6 @@ enum Commands {
     },
 }
 
-fn build_session(env: &Environment, path: &PathBuf, device: DeviceArg) -> Result<Session> {
-    let builder = Session::builder(env)
-        .map_err(|e| anyhow::anyhow!("{e}"))?
-        .with_optimization_level(GraphOptimizationLevel::Level3)
-        .map_err(|e| anyhow::anyhow!("{e}"))?
-        .with_intra_threads(4)
-        .map_err(|e| anyhow::anyhow!("{e}"))?;
-
-    let session = match device {
-        DeviceArg::Cpu => builder
-            .with_execution_providers([ep::CPU::default().build()])
-            .map_err(|e| anyhow::anyhow!("{e}"))?
-            .commit_from_file(path)
-            .map_err(|e| anyhow::anyhow!("{e}"))?,
-        #[cfg(target_os = "windows")]
-        DeviceArg::Auto | DeviceArg::Dml => builder
-            .with_execution_providers([ep::DirectML::default().build(), ep::CPU::default().build()])
-            .map_err(|e| anyhow::anyhow!("{e}"))?
-            .commit_from_file(path)
-            .map_err(|e| anyhow::anyhow!("{e}"))?,
-        #[cfg(not(target_os = "windows"))]
-        DeviceArg::Auto => builder
-            .with_execution_providers([ep::CPU::default().build()])
-            .map_err(|e| anyhow::anyhow!("{e}"))?
-            .commit_from_file(path)
-            .map_err(|e| anyhow::anyhow!("{e}"))?,
-        #[cfg(not(target_os = "windows"))]
-        DeviceArg::Dml => {
-            static DML_WARN_ONCE: std::sync::Once = std::sync::Once::new();
-            DML_WARN_ONCE.call_once(|| {
-                eprintln!("[WARN] DirectML is Windows-only; falling back to CPU");
-            });
-            builder
-                .with_execution_providers([ep::CPU::default().build()])
-                .map_err(|e| anyhow::anyhow!("{e}"))?
-                .commit_from_file(path)
-                .map_err(|e| anyhow::anyhow!("{e}"))?
-        }
-    };
-    Ok(session)
-}
-
 fn load_meta(models_dir: &Path) -> Result<Metadata> {
     Metadata::load(&models_dir.join("metadata.json"))
 }
@@ -165,146 +129,90 @@ fn main() -> Result<()> {
             models_dir,
             target,
             num_samples,
+            batch_size,
             sampler,
             steps,
+            ddim_eta,
             topk,
+            constrain_grammar,
             temperature,
             max_len,
             length_penalty,
             wmse_target,
             device,
+            threads,
             seed,
             hit_window,
             output,
         } => {
-            if num_samples == 0 {
-                bail!("--num-samples must be at least 1");
+            if hit_window.is_some_and(|window| !window.is_finite() || window < 0.0) {
+                bail!("--hit-window must be finite and nonnegative");
             }
-            if steps == 0 {
-                bail!("--steps must be at least 1");
-            }
-            if !(temperature.is_finite() && temperature > 0.0) {
-                bail!("--temperature must be a positive number");
-            }
-            if max_len == 0 || max_len > DECODER_MAX_POSITIONS {
-                bail!("--max-len must be in 1..={DECODER_MAX_POSITIONS} (decoder position table)");
-            }
-            if !(length_penalty.is_finite() && length_penalty >= 0.0) {
-                bail!("--length-penalty must be >= 0");
-            }
-
             let t_load0 = Instant::now();
-            let env = ort::init()
-                .with_name("egmof-rs")
-                .build()
-                .map_err(|e| anyhow::anyhow!("{e}"))?;
             let meta = load_meta(&models_dir)?;
-            if topk == 0 || topk > meta.vocab_size {
-                bail!("--topk must be in 1..={}", meta.vocab_size);
-            }
-            let dim = meta.desc_dim();
-            let mut p2d_sess =
-                build_session(&env, &models_dir.join("prop2desc_unet.onnx"), device)?;
-            let mut d2m_enc_sess =
-                build_session(&env, &models_dir.join("desc2mof_encoder.onnx"), device)?;
-            let mut d2m_dec_sess =
-                build_session(&env, &models_dir.join("desc2mof_decoder.onnx"), device)?;
-            let mut m2d_sess =
-                build_session(&env, &models_dir.join("mof2desc_encoder.onnx"), device)?;
-            let rf_path = models_dir.join("rf_model.onnx");
-            let mut rf_sess = if rf_path.exists() {
-                Some(build_session(&env, &rf_path, DeviceArg::Cpu)?)
-            } else {
-                None
-            };
-            let t_load = t_load0.elapsed().as_secs_f64();
-
-            let sampler_kind = match sampler {
-                SamplerArg::Ddpm => SamplerKind::Ddpm,
-                SamplerArg::Ddim => SamplerKind::Ddim,
-            };
-            let scheduler = BetaScheduler::new(
-                meta.diffusion.timestep,
-                &meta.diffusion.scheduler_mode,
-                meta.diffusion.beta_start,
-                meta.diffusion.beta_end,
-            )?;
-            let n_steps = match sampler_kind {
-                SamplerKind::Ddpm => meta.diffusion.timestep,
-                SamplerKind::Ddim => scheduler.ddim_timesteps(steps).len(),
-            };
-
-            // Stage A: Prop2Desc (scaled target -> scaled descriptor -> raw -> desc2mof space)
-            let t0 = Instant::now();
-            let cond_scaled = meta.prop2desc_scaler.encode_target(target);
-            let desc_p2d_scaled = sample_descriptors(
-                &mut p2d_sess,
-                &scheduler,
+            let max_len =
+                max_len.unwrap_or(meta.decoder_max_positions.unwrap_or(DECODER_MAX_POSITIONS));
+            let config = GenerateConfig {
+                target,
                 num_samples,
-                dim,
-                meta.diffusion.padded_dim,
-                cond_scaled,
-                sampler_kind,
-                steps,
-                seed,
-            )?;
-            let desc_raw = meta
-                .prop2desc_scaler
-                .decode(&desc_p2d_scaled, num_samples, dim, true);
-            let desc_d2m_scaled = meta.encode_desc2mof(&desc_raw, num_samples);
-            let t_prop2desc = t0.elapsed().as_secs_f64();
-
-            // Stage B: Desc2MOF beam search
-            let t1 = Instant::now();
-            let beam_cfg = BeamConfig {
-                beam_width: topk,
-                temperature,
-                max_len,
-                length_penalty_alpha: length_penalty,
-            };
-            let beams = generate_beam(
-                &mut d2m_enc_sess,
-                &mut d2m_dec_sess,
-                &desc_d2m_scaled,
-                num_samples,
-                &beam_cfg,
-                &meta,
-            )?;
-            let t_desc2mof = t1.elapsed().as_secs_f64();
-
-            // Stage C: grammar check + MOF2Desc + WMSE selection + RF
-            let t2 = Instant::now();
-            let (valid_flags, decoded_names) = validate_batch(&beams, &meta);
-            let results = run_mof2desc_and_select(
-                &mut m2d_sess,
-                rf_sess.as_mut(),
-                &beams,
-                &valid_flags,
-                &decoded_names,
-                &desc_d2m_scaled,
-                &meta,
-                topk,
+                batch_size,
+                diffusion: DiffusionOptions {
+                    sampler: match sampler {
+                        SamplerArg::Ddpm => SamplerKind::Ddpm,
+                        SamplerArg::Ddim => SamplerKind::Ddim,
+                    },
+                    steps,
+                    ddim_eta,
+                },
+                beam: BeamConfig {
+                    beam_width: topk,
+                    temperature,
+                    max_len,
+                    length_penalty_alpha: length_penalty,
+                },
+                constrain_grammar,
                 wmse_target,
+                seed,
+            };
+            config.validate(&meta)?;
+            let mut engine = Engine::load_with_metadata(
+                &models_dir,
+                meta,
+                EngineOptions {
+                    device: match device {
+                        DeviceArg::Auto => Device::Auto,
+                        DeviceArg::Cpu => Device::Cpu,
+                        DeviceArg::Dml => Device::Dml,
+                    },
+                    threads,
+                },
             )?;
-            let t_mof2desc = t2.elapsed().as_secs_f64();
+            let t_load = t_load0.elapsed().as_secs_f64();
+            let report = engine.generate(&config)?;
+            let meta = engine.metadata();
+            let results = report.results;
+            let n_steps = report.denoising_steps;
+            let n_batches = report.batches;
+            let t_prop2desc = report.timings.prop2desc.as_secs_f64();
+            let t_desc2mof = report.timings.desc2mof.as_secs_f64();
+            let t_mof2desc = report.timings.selection.as_secs_f64();
             let t_total = t_prop2desc + t_desc2mof + t_mof2desc;
-
-            let label = match sampler_kind {
-                SamplerKind::Ddpm => "DDPM",
-                SamplerKind::Ddim => "DDIM",
+            let label = match sampler {
+                SamplerArg::Ddpm => "DDPM",
+                SamplerArg::Ddim => "DDIM",
             };
             println!("[TIME] Model loading              : {t_load:.3} s");
-            println!("=== Rust egmof-rs ({label}, steps={n_steps}, max_len={max_len}, length_penalty={length_penalty}) Timing ===");
+            println!("=== Rust egmof-rs ({label}, steps={n_steps}, batches={n_batches}, max_len={max_len}, length_penalty={length_penalty}) Timing ===");
             println!("Prop2Desc (diffusion)     : {t_prop2desc:.3} s");
             println!("Desc2MOF  (Beam k={topk})     : {t_desc2mof:.3} s");
             println!("MOF2Desc  (+Valid+WMSE+RF): {t_mof2desc:.3} s");
             println!("Total Generation Time     : {t_total:.3} s");
 
-            let n_valid_beams = valid_flags.iter().filter(|&&v| v).count();
+            let n_valid_beams = report.grammar_valid_beams;
             println!(
                 "\nGrammar-valid beams: {n_valid_beams} / {} ({:.1}%)",
-                valid_flags.len(),
-                100.0 * n_valid_beams as f64 / valid_flags.len().max(1) as f64
+                report.total_beams,
+                100.0 * n_valid_beams as f64 / report.total_beams.max(1) as f64
             );
 
             let passed: Vec<_> = results.iter().filter(|r| r.valid).collect();
@@ -352,15 +260,20 @@ fn main() -> Result<()> {
             }
 
             if let Some(out_path) = output {
-                if let Some(parent) = out_path.parent() {
+                if let Some(parent) = out_path.parent().filter(|p| !p.as_os_str().is_empty()) {
                     std::fs::create_dir_all(parent)?;
                 }
-                let mut w = BufWriter::new(File::create(&out_path)?);
+                let mut w = BufWriter::new(
+                    File::create(&out_path)
+                        .with_context(|| format!("creating {}", out_path.display()))?,
+                );
                 writeln!(w, "filename,wmse,pred_value")?;
                 for r in &sorted {
                     let pv = r.pred_value.map(|v| format!("{v:.6}")).unwrap_or_default();
                     writeln!(w, "{},{:.6},{}", csv_field(&r.filename), r.wmse, pv)?;
                 }
+                w.flush()
+                    .with_context(|| format!("writing {}", out_path.display()))?;
                 println!("\nSaved valid results to {}", out_path.display());
             }
             Ok(())
@@ -377,7 +290,7 @@ fn mean_std(v: &[f32]) -> (f32, f32) {
 
 /// Quote a CSV field only when it needs it (SELFIES never contain commas, but be safe).
 fn csv_field(s: &str) -> String {
-    if s.contains([',', '"', '\n']) {
+    if s.contains([',', '"', '\n', '\r']) {
         format!("\"{}\"", s.replace('"', "\"\""))
     } else {
         s.to_string()
@@ -426,7 +339,16 @@ fn inspect(meta: &Metadata) -> Result<()> {
     println!("single-token BBs    : {}", meta.bb_cn_dict.len());
     println!("library SELFIES     : {}", meta.selfies2bb.len());
     println!(
-        "diffusion           : T={} {} beta=[{}, {}]",
+        "decoder positions   : {}",
+        meta.decoder_max_positions.unwrap_or(DECODER_MAX_POSITIONS)
+    );
+    let schedule_source = if meta.diffusion.betas.is_some() {
+        "checkpoint"
+    } else {
+        "parameters"
+    };
+    println!(
+        "diffusion           : T={} {} ({schedule_source}, first beta={}, last beta={})",
         meta.diffusion.timestep,
         meta.diffusion.scheduler_mode,
         meta.diffusion.beta_start,
@@ -452,7 +374,11 @@ fn inspect(meta: &Metadata) -> Result<()> {
         .take(5)
         .map(|(i, w)| format!("#{i}={w:.4}"))
         .collect();
-    println!("top RF importances  : {}", top.join(", "));
+    let source = meta
+        .feature_importances_source
+        .as_deref()
+        .unwrap_or("legacy");
+    println!("top WMSE importances: {} ({source})", top.join(", "));
     Ok(())
 }
 

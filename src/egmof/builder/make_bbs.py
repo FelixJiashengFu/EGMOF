@@ -6,8 +6,6 @@ import re
 import tempfile
 from pathlib import Path
 
-from tqdm.auto import tqdm
-
 from egmof.builder import __builder_dir__
 from egmof.builder.selfies2bb import decode_selfies_to_xyz_opt
 
@@ -16,8 +14,6 @@ XTB_VERSION = "6.7.1"
 _XTB_ASSETS = {
     ("linux", "x86_64"): f"xtb-{XTB_VERSION}-linux-x86_64.tar.xz",
     ("linux", "amd64"): f"xtb-{XTB_VERSION}-linux-x86_64.tar.xz",
-    ("linux", "aarch64"): f"xtb-{XTB_VERSION}-linux-aarch64.tar.xz",
-    ("linux", "arm64"): f"xtb-{XTB_VERSION}-linux-aarch64.tar.xz",
 }
 
 
@@ -39,7 +35,7 @@ def find_xtb_bin() -> str | None:
     builder_dir = Path(__file__).parent
     exe_name = "xtb.exe" if platform.system().lower() == "windows" else "xtb"
     local_bin = builder_dir / "xtb-dist" / "bin" / exe_name
-    if local_bin.exists():
+    if shutil.which(local_bin):
         return str(local_bin)
     if shutil.which("xtb"):
         return "xtb"
@@ -50,20 +46,22 @@ def ensure_xtb_installed(force: bool = False) -> str:
     builder_dir = Path(__file__).parent
     exe_name = "xtb.exe" if platform.system().lower() == "windows" else "xtb"
     local_bin = builder_dir / "xtb-dist" / "bin" / exe_name
-    if local_bin.exists() and not force:
+    if shutil.which(local_bin) and not force:
         return str(local_bin)
 
     xtb_url, asset_name = get_xtb_download_info()
     print(f"[INFO] xTB not found. Downloading from {xtb_url}")
-    archive = Path(tempfile.gettempdir()) / asset_name
     try:
         import tarfile
         import urllib.request
 
-        urllib.request.urlretrieve(xtb_url, archive)
-        with tarfile.open(archive, "r:xz") as tar:
-            tar.extractall(builder_dir)
-        archive.unlink(missing_ok=True)
+        with tempfile.TemporaryDirectory(prefix="egmof-xtb-") as temp:
+            archive = Path(temp) / asset_name
+            urllib.request.urlretrieve(xtb_url, archive)
+            with tarfile.open(archive, "r:xz") as tar:
+                tar.extractall(builder_dir, filter="data")
+        if not shutil.which(local_bin):
+            raise FileNotFoundError(f"xTB executable missing from release: {local_bin}")
         print(f"[INFO] xTB installed to {local_bin}")
         return str(local_bin)
     except Exception as e:
@@ -79,10 +77,10 @@ def get_counters(run_dir: str) -> tuple[int, int]:
     if not os.path.isdir(run_dir):
         return e_counter, n_counter
     for fname in os.listdir(run_dir):
-        m = re.match(r"Gen_E(\d+)\.xyz", fname)
+        m = re.fullmatch(r"Gen_E(\d+)\.xyz", fname)
         if m:
             e_counter = max(e_counter, int(m.group(1)))
-        m = re.match(r"Gen_N(\d+)\.xyz", fname)
+        m = re.fullmatch(r"Gen_N(\d+)\.xyz", fname)
         if m:
             n_counter = max(n_counter, int(m.group(1)))
     return e_counter, n_counter
@@ -162,7 +160,8 @@ def main():
     if success:
         print(f"\n[OK] {bb_name}.xyz")
     else:
-        print(f"\n[FAIL] Generation failed")
+        print("\n[FAIL] Generation failed")
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":

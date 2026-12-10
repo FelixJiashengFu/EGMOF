@@ -52,7 +52,7 @@ class Scaler:
 
 
 class CSVDataset(Dataset):
-    def __init__(self, direc, scaled=True, scaler=None, feature_name_dir=None):
+    def __init__(self, direc, scaled=True, scaler=None, feature_name_dir=None, max_len=512):
         super().__init__()
         self.direc = Path(direc).resolve()
         if not self.direc.exists():
@@ -72,7 +72,7 @@ class CSVDataset(Dataset):
         self.x = self.data[self.feature_names].to_numpy()
         split_list = [fname.split('.')[0].split('+') for fname in self.data['filename']]
         self.token_ids, self.attention_mask = make_target_data(
-            split_list, self.encode_dict, self.pad_token,
+            split_list, self.encode_dict, self.pad_token, max_len=max_len,
         )
 
         if scaled and scaler is None:
@@ -185,91 +185,14 @@ class Desc2MOFOutputDataset(Dataset):
 
         self.x = x.numpy() if torch.is_tensor(x) else x
 
-        cn_path = f'{__desc2mof_dir__}/data/cn.txt'
-        with open(cn_path, 'r') as g:
-            _ = g.read().strip().split()
-
         if torch.is_tensor(generated_ids_list):
             self.generated_ids_list = generated_ids_list.tolist()
         else:
             self.generated_ids_list = generated_ids_list
 
         self.clean_ids = [
-            [token for token in t if token not in [PAD_TOKEN, SOS_TOKEN, EOS_TOKEN]]
-            for t in self.generated_ids_list
-        ]
-
-        token_ids_list, attention_list = [], []
-        for seq in self.clean_ids:
-            seq = seq[:max_len]
-            attention = [1 for _ in range(len(seq))]
-            if len(seq) < max_len:
-                seq += [PAD_TOKEN] * (max_len - len(seq))
-                attention += [0] * (max_len - len(attention))
-            token_ids_list.append(seq)
-            attention_list.append(attention)
-
-        self.token_ids = torch.tensor(token_ids_list, dtype=torch.long)
-        self.attention_mask = torch.tensor(attention_list, dtype=torch.long)
-
-        if scaled and scaler is None:
-            standard_scaler = StandardScaler()
-            self.x = standard_scaler.fit_transform(self.x)
-            mean = standard_scaler.mean_
-            std = np.sqrt(standard_scaler.var_)
-            self.scaler = Scaler(np.array(mean).squeeze(), np.array(std).squeeze(), 0, 1)
-        elif scaled and scaler is not None:
-            self.scaler = scaler
-            self.x = self.scaler.encode(self.x)
-
-        self.x = torch.tensor(self.x, dtype=torch.float32)
-
-    def __len__(self):
-        return len(self.token_ids)
-
-    def __getitem__(self, idx):
-        return self.x[idx], self.token_ids[idx], self.attention_mask[idx]
-
-
-def bb2tkn(bb, encode_dict):
-    cn = bb_cn_dict[bb]
-    cn_tkn = [f'[CN_{cn}]']
-    if bb in encode_dict:
-        tkn = [bb]
-    elif bb in bb2selfies:
-        selfies_str = bb2selfies[bb]
-        tkn = re.findall(r'\[[^\]]+\]', selfies_str)
-    elif '[' in bb:
-        selfies_str = bb
-        tkn = re.findall(r'\[[^\]]+\]', selfies_str)
-    else:
-        raise KeyError(f"No corresponding SELFIES found for the edge: {bb}")
-    return cn_tkn + tkn + ['[SEP]']
-
-
-class Desc2MOFOutputDataset(Dataset):
-    def __init__(self, generated_ids_list, x, scaled=False, scaler=None, max_len=512):
-        super().__init__()
-        self.max_len = max_len
-        self.pad_token = PAD_TOKEN
-        self.sos_token = SOS_TOKEN
-        self.eos_token = EOS_TOKEN
-        self.sep_token = SEP_TOKEN
-
-        self.x = x.numpy() if torch.is_tensor(x) else x
-
-        cn_path = f'{__desc2mof_dir__}/data/cn.txt'
-        with open(cn_path, 'r') as g:
-            _ = g.read().strip().split()
-
-        if torch.is_tensor(generated_ids_list):
-            self.generated_ids_list = generated_ids_list.tolist()
-        else:
-            self.generated_ids_list = generated_ids_list
-
-        self.clean_ids = [
-            [token for token in t if token not in [PAD_TOKEN, SOS_TOKEN, EOS_TOKEN]]
-            for t in self.generated_ids_list
+            [token for token in row if token not in (PAD_TOKEN, SOS_TOKEN, EOS_TOKEN)]
+            for row in self.generated_ids_list
         ]
 
         token_ids_list, attention_list = [], []

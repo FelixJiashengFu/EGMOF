@@ -47,17 +47,16 @@ def test_make_bb_mocked(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None
 
 
 def test_cif_to_zeo_stages_in_workdir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    if not hasattr(gad, "cif_to_zeo"):
-        pytest.skip("get_all_descriptors needs molSimplify and pymatgen")
     cif_dir = tmp_path / "cifs"
-    work_dir = tmp_path / "work"
+    work_dir = tmp_path / "work with spaces"
     cif_dir.mkdir()
     cif_path = cif_dir / "sample.cif"
     cif_path.write_text("data_sample\n", encoding="utf-8")
 
-    def fake_run(cmd, **_kwargs):
+    def fake_run(cmd, *, cwd, **_kwargs):
         staged = Path(cmd[-1])
         assert staged.parent == work_dir.resolve()
+        assert cwd == work_dir.resolve()
         if "-sa" in cmd:
             staged.with_suffix(".sa").write_text(
                 "@ sample.sa Unitcell_volume: 1000.0   Density: 1.2   ASA_A^2: 250.0 "
@@ -77,6 +76,7 @@ def test_cif_to_zeo_stages_in_workdir(tmp_path: Path, monkeypatch: pytest.Monkey
             )
         return SimpleNamespace(returncode=0)
 
+    monkeypatch.setattr(gad.shutil, "which", lambda _: "/dummy/network")
     monkeypatch.setattr(gad.subprocess, "run", fake_run)
 
     sa, pv, res = gad.cif_to_zeo(str(cif_path), "network", str(work_dir))
@@ -88,3 +88,41 @@ def test_cif_to_zeo_stages_in_workdir(tmp_path: Path, monkeypatch: pytest.Monkey
     assert not (cif_dir / "sample.sa").exists()
     assert not (cif_dir / "sample.vol").exists()
     assert not (cif_dir / "sample.res").exists()
+
+
+def test_cif_to_zeo_does_not_reuse_failed_output(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cif_path = tmp_path / "sample.cif"
+    cif_path.write_text("data_sample\n", encoding="utf-8")
+    old_output = cif_path.with_suffix(".sa")
+    old_output.write_text("old output", encoding="utf-8")
+
+    monkeypatch.setattr(gad.shutil, "which", lambda _: "/dummy/network")
+    monkeypatch.setattr(
+        gad.subprocess,
+        "run",
+        lambda *args, **kwargs: SimpleNamespace(returncode=1, stderr="analysis error"),
+    )
+
+    with pytest.raises(RuntimeError, match="analysis error"):
+        gad.cif_to_zeo(str(cif_path), "network", str(tmp_path))
+    assert not old_output.exists()
+
+
+def test_descriptor_cli_accepts_one_cif(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls = []
+
+    def fake_calculate(**kwargs):
+        calls.append(kwargs)
+        return gad.pd.DataFrame()
+
+    monkeypatch.setattr(gad, "get_all_descriptors", fake_calculate)
+    gad.main(["--cif", "example.cif", "--rac-only"])
+    assert calls[0]["cif_path"] == "example.cif"
+    assert calls[0]["cif_dir"] is None
+    assert calls[0]["rac_only"]
+
+    with pytest.raises(SystemExit) as exc_info:
+        gad.main(["--cif", "example.cif", "--cif_dir", "."])
+    assert exc_info.value.code == 2

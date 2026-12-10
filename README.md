@@ -9,7 +9,7 @@
 
 > 🌐 **简体中文** | [English](README_en.md)
 
-> **项目说明**：本仓库 Fork 自 [`Yeonghun1675/EGMOF`](https://github.com/Yeonghun1675/EGMOF)（包版本 `0.1.0`） · 论文：*EGMOF: Efficient Generation of Metal-Organic Frameworks Using a Hybrid Diffusion-Transformer Architecture*（*Nature Communications*, 2026）
+> **项目说明**：本仓库 Fork 自 [`Yeonghun1675/EGMOF`](https://github.com/Yeonghun1675/EGMOF)（包版本 `0.2.0`） · 论文：*EGMOF: Efficient Generation of Metal-Organic Frameworks Using a Hybrid Diffusion-Transformer Architecture*（*Nature Communications*, 2026）
 
 **EGMOF** 是一个基于 PyTorch Lightning 的金属有机框架（Metal-Organic Frameworks, MOFs）条件逆向生成框架。它通过 **183 维物理化学/几何描述符中间表示** 将「性质到描述符生成（`Prop2Desc` 1D 条件扩散模型）」与「描述符到 MOF 构筑序列解码（`Desc2MOF` Seq2Seq Transformer）」解耦，并引入反向验证器（`MOF2Desc`）结合随机森林特征重要性进行加权均方误差（WMSE）引导筛选，最终利用 RDKit + xTB 与 PORMAKE 组装出供几何与性质验证的候选 3D 周期性 MOF 晶体结构（`.cif`）。
 
@@ -23,7 +23,7 @@
 
 > 📚 **学习指南**：[`docs/guide/`](docs/guide/README.md) 用 7 章中英双语讲解，从化学、机器学习和工程三个角度一步步读懂 EGMOF。每个概念都对应到标准教材的具体章节（[教材对应总表](docs/guide/TEXTBOOKS.md)），并附推导、手算例子和习题。本 README 讲“是什么”，指南讲“为什么”和“怎么验证”。
 >
-> 🦀 **Rust 推理引擎**：[`egmof-rs/`](egmof-rs/README_zh.md) 把三个网络导出为 ONNX，用 Rust 重写采样、束搜索、语法校验和选束，并用原始 Python 代码生成的金标准逐 token 对拍（[第 7 章](docs/guide/zh/07-rust-engine.md)）。
+> 🦀 **Rust 推理引擎**：[`egmof-rs/`](egmof-rs/README_zh.md) 在 Rust 中运行 ONNX 模型，支持分批推理、可选语法约束、DDPM 与可调随机性的 DDIM。默认束搜索与 PyTorch 逐 token 对拍。详见 [Rust 使用说明](egmof-rs/README_zh.md) 和 [第 7 章](docs/guide/zh/07-rust-engine.md)。
 >
 > 🌐 **相关工作与生态**：[`docs/RELATED_WORK.md`](docs/RELATED_WORK.md) 把 EGMOF 放进 MOF 生成与逆向设计的全景：相关方法、指标口径、数据库、评测工具、工具链与储氢目标，每条都给出出处。
 
@@ -575,7 +575,7 @@ $$\text{WMSE}(x, \hat{x}) = \frac{\sum_{d=1}^{183} w_d \left(x_d - \hat{x}_d\rig
 本项目要求 **Python `>=3.12`**，推荐使用 `uv` 进行依赖同步安装：
 
 ```bash
-git clone https://github.com/Yeonghun1675/EGMOF.git
+git clone https://github.com/FelixJiashengFu/EGMOF.git
 cd EGMOF
 uv sync
 ```
@@ -585,6 +585,8 @@ uv sync
 - **xTB (`xtb v6.7.1`)**：当 `build_cif=True` 且生成了含 `[Lr]` 的全新 SELFIES 配体时，`make_bb` 默认调用 `xtb --gfn 2 --opt tight` 优化 3D 构象（若未检测到 `xtb`，`make_bbs.py` 支持自动下载 Linux x86_64 发行版；亦可改用 `engine="mmff"` 或 `"uff"` 走纯 RDKit 力场无外部依赖路径）。
 
 ### 7.2 Zenodo 预训练权重下载与默认路径
+
+如果只运行 H₂ 吸附任务，可以用 `scripts/download_task_ckpt.py` 下载该任务的权重并按 Rust 使用说明导出。已发布的 H₂ 随机森林对应 scikit-learn 1.6.1。 [Rust 使用说明](egmof-rs/README_zh.md)
 
 所有官方预训练权重均托管于 [Zenodo 19362907](https://zenodo.org/records/19362907)（带 MD5 自动校验）：
 
@@ -617,8 +619,8 @@ download_rf()          # rf_ckpt.zip (3.5 GB, 自动解压)
 | `desc2mof` 特征名表 | [`src/egmof/desc2mof/data/feature_name.txt`](src/egmof/desc2mof/data/feature_name.txt) | 仓库内置 |
 | `mof2desc` 权重 | `checkpoints/mof2desc/mof2desc_best.ckpt` | `mof2desc_best.ckpt`（29 MB） |
 | `mof2desc` 配置 | [`config/mof2desc_training_config.yaml`](config/mof2desc_training_config.yaml) | 仓库内置 |
-| `prop2desc` 各任务权重 | `checkpoints/prop2desc_best.ckpt`（或对应解压目录） | `prop2desc_ckpt.zip`（3.0 GB） |
-| 随机森林代理模型 | `checkpoints/rf_ckpt.pkl`（或对应解压目录） | `rf_ckpt.zip`（3.5 GB） |
+| `prop2desc` 各任务权重 | `checkpoints/prop2desc_ckpt/` | `prop2desc_ckpt.zip`（3.0 GB） |
+| 随机森林代理模型 | `checkpoints/rf_ckpt/` | `rf_ckpt.zip`（3.5 GB） |
 
 ---
 
@@ -723,6 +725,8 @@ python -m egmof.descriptors.get_all_descriptors \
     --cif_dir ./my_cifs \
     --output ./descriptors.csv
 
+# 单个结构可改用 --cif ./sample.cif。只计算 RAC 时加 --rac-only。
+
 # 2. 训练 Prop2Desc（若缺少 total.csv 但存在 <data_path>/cifs，将自动计算描述符）
 python -m egmof.prop2desc.train \
     --config config/prop2desc_training_config.yaml \
@@ -736,7 +740,7 @@ python -m egmof.builder.make_bbs \
     --engine xtb
 
 # 4. 批量从 MOF 名称列表组装 3D CIF 晶体（支持最大晶胞边长阈值过滤）
-python -m egmof.builder.build_MOFs candidates.txt -s ./output_cifs -co 60.0
+python -m egmof.builder.build_MOFs candidates.txt -s ./output_cifs -co 60.0 --new-bb-dir ./new_bbs
 ```
 
 ---

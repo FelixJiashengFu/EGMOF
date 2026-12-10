@@ -21,6 +21,7 @@ Default: reads all `.cif` files from `cif_opt/` and outputs to `examples/descrip
 | `--cif`       | Single CIF file path           | none                             |
 | `--cif_dir`   | Directory containing CIF files | `src/egmof/descriptors/cif_opt/` |
 | `--zeopp_bin` | Path to Zeo++ `network` binary | auto-detect                      |
+| `--rac-only`  | Skip Zeo++ and write only the RAC features | off |
 | `--output`    | Output CSV path                | `examples/descriptors.csv`       |
 
 ### Example
@@ -67,7 +68,7 @@ print(f"Generated {len(df)} rows, {len(df.columns)} columns")
 ### Python API
 
 ```python
-from egmof.descriptors import get_all_descriptors
+from egmof.descriptors.get_all_descriptors import get_all_descriptors
 
 df = get_all_descriptors(
     cif_dir="path/to/cifs",

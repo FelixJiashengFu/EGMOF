@@ -224,7 +224,236 @@ pub fn novel_linker_count(seq: &[i64], meta: &Metadata) -> usize {
 }
 
 pub fn validate_batch(seqs: &[Vec<i64>], meta: &Metadata) -> (Vec<bool>, Vec<String>) {
-    seqs.par_iter()
-        .map(|s| (is_valid(s, meta), decode_token2mof(s, meta)))
-        .unzip()
+    let validate = |s: &Vec<i64>| (is_valid(s, meta), decode_token2mof(s, meta));
+    if seqs.len() < 32 {
+        seqs.iter().map(validate).unzip()
+    } else {
+        seqs.par_iter().map(validate).unzip()
+    }
+}
+
+/// State of a prefix that follows the dataset's canonical token layout.
+#[derive(Clone, Copy)]
+pub(crate) enum Prefix {
+    Topology,
+    Cn {
+        topology: usize,
+        slot: usize,
+    },
+    Block {
+        topology: usize,
+        slot: usize,
+    },
+    Selfies {
+        topology: usize,
+        slot: usize,
+        len: usize,
+        lr: usize,
+    },
+    Separator {
+        topology: usize,
+        slot: usize,
+    },
+    Eos,
+    Done,
+}
+
+struct Slot {
+    cn: usize,
+    marker: usize,
+    min_block_tokens: usize,
+    // Tokens after this block and its separator, including the final EOS.
+    suffix_tokens: usize,
+}
+
+/// Precomputed topology and block data for constrained search. The public validator keeps
+/// Python's permissive layout so existing sequences continue to pass or fail as before.
+pub(crate) struct Grammar<'m> {
+    meta: &'m Metadata,
+    topologies: Vec<Option<Vec<Slot>>>,
+    bb_cn: Vec<Option<usize>>,
+    lr_is_selfies: bool,
+}
+
+impl<'m> Grammar<'m> {
+    pub(crate) fn new(meta: &'m Metadata) -> Self {
+        let mut markers = std::collections::HashMap::new();
+        for (id, token) in meta.vocab_decode.iter().enumerate() {
+            if meta.ranges.is_cn(id as i64) {
+                if let Some(cn) = token
+                    .strip_prefix("[CN_")
+                    .and_then(|value| value.strip_suffix(']'))
+                    .and_then(|value| value.parse::<usize>().ok())
+                {
+                    markers.insert(cn, id);
+                }
+            }
+        }
+        let bb_cn: Vec<_> = (0..meta.vocab_size)
+            .map(|id| meta.bb_cn_dict.get(&id.to_string()).copied())
+            .collect();
+        let library_cns: std::collections::HashSet<_> = bb_cn.iter().flatten().copied().collect();
+        let lr_is_selfies = meta.ranges.is_selfies(meta.lr_token_id);
+        let selfies_available = meta.ranges.selfies_start < meta.ranges.selfies_end;
+        let topologies = (0..meta.vocab_size)
+            .map(|id| {
+                if !meta.ranges.is_topology(id as i64) {
+                    return None;
+                }
+                let cns = meta.topo_cn_dict.get(&id.to_string())?;
+                let mut suffix_tokens = 1usize;
+                let mut slots = Vec::with_capacity(cns.len());
+                for &cn in cns.iter().rev() {
+                    let marker = *markers.get(&cn)?;
+                    let min_block_tokens = if library_cns.contains(&cn) {
+                        1
+                    } else if (cn == 0 && selfies_available) || (cn >= 2 && lr_is_selfies) {
+                        cn.max(2)
+                    } else if cn == 1
+                        && lr_is_selfies
+                        && meta.ranges.selfies_end - meta.ranges.selfies_start >= 2
+                    {
+                        2
+                    } else {
+                        return None;
+                    };
+                    slots.push(Slot {
+                        cn,
+                        marker,
+                        min_block_tokens,
+                        suffix_tokens,
+                    });
+                    suffix_tokens = suffix_tokens
+                        .checked_add(min_block_tokens)?
+                        .checked_add(2)?;
+                }
+                slots.reverse();
+                Some(slots)
+            })
+            .collect();
+        Self {
+            meta,
+            topologies,
+            bb_cn,
+            lr_is_selfies,
+        }
+    }
+
+    pub(crate) fn advance(&self, prefix: Prefix, token: usize, remaining: usize) -> Option<Prefix> {
+        use Prefix::*;
+        let st = &self.meta.special_tokens;
+        let token_id = token as i64;
+        let next = match prefix {
+            Topology => {
+                let slots = self.topologies.get(token)?.as_ref()?;
+                if slots.is_empty() {
+                    Eos
+                } else {
+                    Cn {
+                        topology: token,
+                        slot: 0,
+                    }
+                }
+            }
+            Cn { topology, slot } if token == self.slot(topology, slot).marker => {
+                Block { topology, slot }
+            }
+            Block { topology, slot } => {
+                let cn = self.slot(topology, slot).cn;
+                if self.bb_cn.get(token).copied().flatten() == Some(cn) {
+                    Separator { topology, slot }
+                } else if self.meta.ranges.is_selfies(token_id) && (cn == 0 || self.lr_is_selfies) {
+                    Selfies {
+                        topology,
+                        slot,
+                        len: 1,
+                        lr: usize::from(token_id == self.meta.lr_token_id),
+                    }
+                } else {
+                    return None;
+                }
+            }
+            Selfies {
+                topology,
+                slot,
+                len,
+                lr,
+            } => {
+                if token_id == st.sep && len >= 2 && lr == self.slot(topology, slot).cn {
+                    self.after_separator(topology, slot)
+                } else if self.meta.ranges.is_selfies(token_id) {
+                    Selfies {
+                        topology,
+                        slot,
+                        len: len + 1,
+                        lr: lr + usize::from(token_id == self.meta.lr_token_id),
+                    }
+                } else {
+                    return None;
+                }
+            }
+            Separator { topology, slot } if token_id == st.sep => {
+                self.after_separator(topology, slot)
+            }
+            Eos if token_id == st.eos => Done,
+            _ => return None,
+        };
+        match next {
+            Cn { topology, slot } => {
+                let slot = self.slot(topology, slot);
+                (remaining >= slot.min_block_tokens + 2 + slot.suffix_tokens).then_some(next)
+            }
+            Block { topology, slot } => {
+                let slot = self.slot(topology, slot);
+                (remaining >= slot.min_block_tokens + 1 + slot.suffix_tokens).then_some(next)
+            }
+            Selfies {
+                topology,
+                slot,
+                len,
+                lr,
+            } => {
+                let slot = self.slot(topology, slot);
+                let missing_lr = slot.cn.checked_sub(lr)?;
+                let missing_len = 2usize.saturating_sub(len);
+                if missing_len > missing_lr
+                    && self.meta.ranges.selfies_end - self.meta.ranges.selfies_start
+                        <= i64::from(self.lr_is_selfies)
+                {
+                    return None;
+                }
+                let min = missing_lr
+                    .max(missing_len)
+                    .checked_add(1)?
+                    .checked_add(slot.suffix_tokens)?;
+                (remaining >= min).then_some(next)
+            }
+            Separator { topology, slot } => {
+                (remaining > self.slot(topology, slot).suffix_tokens).then_some(next)
+            }
+            Eos => (remaining > 0).then_some(next),
+            Done => Some(next),
+            Topology => unreachable!("consuming a token always leaves the topology state"),
+        }
+    }
+
+    fn slot(&self, topology: usize, slot: usize) -> &Slot {
+        &self.topologies[topology].as_ref().expect("valid topology")[slot]
+    }
+
+    fn after_separator(&self, topology: usize, slot: usize) -> Prefix {
+        if slot + 1
+            < self.topologies[topology]
+                .as_ref()
+                .expect("valid topology")
+                .len()
+        {
+            Prefix::Cn {
+                topology,
+                slot: slot + 1,
+            }
+        } else {
+            Prefix::Eos
+        }
+    }
 }

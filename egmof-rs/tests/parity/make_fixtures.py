@@ -5,21 +5,19 @@ Two fixture sets:
 * ``grammar`` (small, committed as ``egmof-rs/tests/data/grammar_golden.json``):
   token sequences built from the real vocabulary and building-block library, plus
   systematic corruptions of them, together with the verdicts and names returned by the
-  original ``egmof.desc2mof.utils.is_valid`` and ``decode_token2mof``. Needs torch only
-  because importing ``egmof`` does; no checkpoints.
+  original ``egmof.desc2mof.utils.is_valid`` and ``decode_token2mof``.
 
 * ``onnx`` (generated on the fly, not committed): tiny, randomly initialised
   ``Desc2MOF``, ``Prop2Desc`` and ``MOFEncoder`` models (the real classes), exported with
   the real ``scripts/export_onnx.py`` wrappers, a ``metadata.json`` written by the real
   ``export_onnx.build_metadata``, and the
   sequences that the original ``Decoder.generate_beam`` returns for random descriptors.
-  A second decoder (``desc2mof_decoder_pad.onnx``), identical except for a bias towards
-  ``[PAD]``, covers live beams that emit ``[PAD]``.
+  A second decoder (``desc2mof_decoder_pad.onnx``) emits ``[PAD]`` more often and
+  uses the legacy full-sequence output signature.
   ``cargo test --test parity`` replays the search through ONNX Runtime and must reproduce
-  every sequence token for token; the same directory also works as ``--models-dir`` for
-  an ``egmof-rs generate`` smoke run. That run only checks that every stage runs: random
-  weights give no grammar-valid MOF, and there is no ``rf_model.onnx``, so the RF stage
-  and the rows of passing MOFs are not exercised.
+  every sequence token for token. The same directory works as ``--models-dir``
+  for a smoke run. The ``selection`` subdirectory uses a deterministic decoder
+  and a fitted random forest to verify CSV output for a grammar-valid MOF.
 
 Usage (from the repository root)::
 
@@ -35,7 +33,7 @@ from __future__ import annotations
 import argparse
 import json
 import random
-import re
+import shutil
 import sys
 import types
 from pathlib import Path
@@ -43,12 +41,6 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT / "scripts"))
-
-# Importing `egmof` pulls in the descriptor pipeline (molSimplify, Zeo++); stub it out,
-# exactly as scripts/export_onnx.py does.
-_stub = types.ModuleType("egmof.descriptors.get_all_descriptors")
-_stub.get_all_descriptors = None
-sys.modules.setdefault("egmof.descriptors.get_all_descriptors", _stub)
 
 import numpy as np  # noqa: E402
 import torch  # noqa: E402
@@ -223,30 +215,25 @@ def make_grammar(out_dir: Path, n_base: int = 40, seed: int = 0) -> None:
 
 
 def make_onnx(out_dir: Path, seed: int = 0) -> None:
-    import onnxruntime as ort
+    import copy
 
     from egmof.desc2mof.model import Desc2MOF
     from egmof.mof2desc.model.model import MOFEncoder
     from egmof.prop2desc.model import Prop2Desc
-    from egmof.desc2mof.dataset import Scaler as Desc2MOFScaler
-    from export_onnx import (
-        Desc2MOFDecoderWrapper,
-        Desc2MOFEncoderWrapper,
-        MOF2DescWrapper,
-        Prop2DescWrapper,
-        build_metadata as export_metadata,
-    )
-
-    import copy
+    from egmof.prop2desc.scheduler import BetaScheduler
+    from export_onnx import export_bundle, export_decoder
 
     torch.manual_seed(seed)
+    torch.set_num_threads(1)
+    dim = 17  # Catch fixed 183-feature assumptions in export and Rust inference.
     cfg = {
-        "hid_dim": 32, "num_heads": 4, "num_layers": 1, "dropout": 0.0, "feature_size": 183,
+        "hid_dim": 32, "num_heads": 4, "num_layers": 1, "dropout": 0.0, "feature_size": dim,
         "learning_rate": 1e-3, "warmup_steps": 0.1, "topo_size": 1286, "metal_node_size": 534,
         "metal_edge_size": 20, "selfies_size": 30, "cn_size": 11, "max_token_len": 512,
     }
-    dec = Desc2MOF(cfg).model.eval()
-    probe_desc = torch.randn(16, 183, 1)
+    d2m = Desc2MOF(cfg).eval()
+    dec = d2m.model
+    probe_desc = torch.randn(16, dim, 1)
     probe_tgt = torch.randint(4, 1885, (16, 24))
     probe_tgt[:, 0] = ds.SOS_TOKEN
 
@@ -279,28 +266,6 @@ def make_onnx(out_dir: Path, seed: int = 0) -> None:
         dec_pad = copy.deepcopy(dec).eval()
         dec_pad.output_head.bias[ds.PAD_TOKEN] += argmax_shift(dec_pad, ds.PAD_TOKEN, 0.10)
 
-    out_dir.mkdir(parents=True, exist_ok=True)
-    enc_path = out_dir / "desc2mof_encoder.onnx"
-    enc_w = Desc2MOFEncoderWrapper(dec).eval()
-    desc_dummy = torch.randn(2, 183, 1)
-    with torch.no_grad():
-        mem = enc_w(desc_dummy)
-    torch.onnx.export(enc_w, (desc_dummy,), str(enc_path), input_names=["desc"], output_names=["memory"],
-                      dynamic_axes={"desc": {0: "batch"}, "memory": {0: "batch"}}, opset_version=17, dynamo=False)
-    tgt_dummy = torch.tensor([[1, 10, 1875, 0], [1, 20, 0, 1876]])
-    for model, fname in [(dec, "desc2mof_decoder.onnx"), (dec_pad, "desc2mof_decoder_pad.onnx")]:
-        dec_w = Desc2MOFDecoderWrapper(model).eval()
-        torch.onnx.export(dec_w, (mem, tgt_dummy), str(out_dir / fname), input_names=["memory", "target_input"],
-                          output_names=["logits"],
-                          dynamic_axes={"memory": {0: "batch"}, "target_input": {0: "batch", 1: "seq"},
-                                        "logits": {0: "batch", 1: "seq"}}, opset_version=17, dynamo=False)
-        # Sanity: the exported decoder reproduces the module's logits (dummy rows contain PAD).
-        sess = ort.InferenceSession(str(out_dir / fname), providers=["CPUExecutionProvider"])
-        with torch.no_grad():
-            ref = dec_w(mem, tgt_dummy).numpy()
-        got = sess.run(None, {"memory": mem.numpy(), "target_input": tgt_dummy.numpy()})[0]
-        print(f"[PARITY] {fname} max|diff| = {np.abs(ref - got).max():.2e}")
-
     runs, stats = [], []
     g = torch.Generator().manual_seed(seed + 1)
     for name, model, fname, n, k, temp, max_len, alpha in [
@@ -313,7 +278,7 @@ def make_onnx(out_dir: Path, seed: int = 0) -> None:
         ("pad_k3", dec_pad, "desc2mof_decoder_pad.onnx", 4, 3, 1.0, 40, 0.0),
         ("pad_gnmt_k5", dec_pad, "desc2mof_decoder_pad.onnx", 6, 5, 1.0, 40, 2.0),
     ]:
-        desc = torch.randn(n, 183, 1, generator=g)
+        desc = torch.randn(n, dim, 1, generator=g)
         with torch.no_grad():
             seqs, raw, final, lens = model.generate_beam(
                 desc, beam_width=k, temperature=temp, max_token_len=max_len,
@@ -344,41 +309,87 @@ def make_onnx(out_dir: Path, seed: int = 0) -> None:
     for (name, n, _, _, distinct), run in zip(stats, runs):
         if n > 1 and run["beam_width"] > 1:
             assert distinct > 1, f"{name}: every sample decoded to the same beams"
-    # --- tiny Prop2Desc and MOF2Desc so the directory is a complete --models-dir -------
     rng = np.random.default_rng(seed)
-    mean = rng.normal(size=183).tolist()
-    std = np.abs(rng.normal(1.0, 0.2, size=183))
-    std[:5] = 0.0  # like the 27 constant RAC columns: exercises the eps guard
-    scaler = {"mean": mean, "std": std.tolist(), "target_mean": 15.0, "target_std": 7.5}
-    p2d = Prop2Desc(in_channels=8, timestep=20, lr=1e-3, dim=183, dim_mults=[1, 2],
+    mean = rng.normal(size=dim).astype(np.float32)
+    std = np.abs(rng.normal(1.0, 0.2, size=dim)).astype(np.float32)
+    std[:5] = 0.0  # Like constant RAC columns, exercises the epsilon guard.
+    scaler = {"mean": mean.tolist(), "std": std.tolist(), "target_mean": 15.0, "target_std": 7.5}
+    p2d = Prop2Desc(in_channels=8, timestep=20, lr=1e-3, dim=dim, dim_mults=[1, 2],
                     condition="numeric", scaler_mode="standard", scaler_value=scaler).eval()
-    p2d_w = Prop2DescWrapper(p2d.model).eval()
-    x_dummy, t_dummy = torch.randn(2, 2, 184), torch.tensor([10, 3])
-    torch.onnx.export(p2d_w, (x_dummy, t_dummy), str(out_dir / "prop2desc_unet.onnx"), input_names=["x", "t"],
-                      output_names=["noise_pred"],
-                      dynamic_axes={"x": {0: "batch"}, "t": {0: "batch"}, "noise_pred": {0: "batch"}},
-                      opset_version=17, dynamo=False)
-    m2d = MOFEncoder(vocab_size=1885, target_dim=183, d_model=32, nhead=4, num_layers=1,
+    p2d.scheduler = BetaScheduler(timestep=p2d.timestep, scheduler_mode="cosine")
+    m2d = MOFEncoder(vocab_size=1885, target_dim=dim, d_model=32, nhead=4, num_layers=1,
                      dim_feedforward=64, mlp_hidden=32).eval()
-    m2d_w = MOF2DescWrapper(m2d).eval()
-    ids = torch.tensor([[10, 1875, 1300, 3, 0], [20, 1876, 1301, 3, 1825]])
-    torch.onnx.export(m2d_w, (ids, (ids != 0).long()), str(out_dir / "mof2desc_encoder.onnx"),
-                      input_names=["input_ids", "attention_mask"], output_names=["desc_pred"],
-                      dynamic_axes={"input_ids": {0: "batch", 1: "seq"}, "attention_mask": {0: "batch", 1: "seq"},
-                                    "desc_pred": {0: "batch"}}, opset_version=17, dynamo=False)
-
-    # metadata.json comes from the real export script, so CI exercises it too.
     stub = types.SimpleNamespace(
         prop2desc=p2d,
-        desc2mof=types.SimpleNamespace(model=dec),
-        _desc2mof_scaler=Desc2MOFScaler(mean, std.tolist(), 0.0, 1.0),
-        _sk_scaler=Desc2MOFScaler(mean, std.tolist(), scaler["target_mean"], scaler["target_std"]),
-        _sk_feature_importances=rng.dirichlet(np.ones(183)).tolist(),
+        desc2mof=d2m,
+        mof2desc=types.SimpleNamespace(model=m2d),
+        _desc2mof_scaler=ds.Scaler(mean, std, 0.0, 1.0),
+        _sk_scaler=None,
+        _sk_feature_importances=None,
+        sk_model=None,
     )
-    meta = export_metadata(stub, "random-weights smoke test", "a.u.")
-    (out_dir / "metadata.json").write_text(json.dumps(meta))
+    export_bundle(stub, out_dir, "random-weights smoke test", "a.u.")
+    export_decoder(dec_pad, out_dir / "desc2mof_decoder_pad.onnx", torch.randn(2, dim, 1), next_token_only=False)
     (out_dir / "beam_runs.json").write_text(json.dumps(runs))
-    print(f"[OK] ONNX fixtures (encoder, decoder, prop2desc, mof2desc, metadata) in {out_dir}")
+    make_selection_bundle(stub, rng, out_dir)
+
+
+def make_selection_bundle(stub, rng, out_dir: Path) -> None:
+    """Run selection and property prediction on a known grammatical library MOF."""
+    from sklearn.ensemble import RandomForestRegressor
+
+    from export_onnx import build_metadata, export_random_forest
+
+    golden_path = ROOT / "egmof-rs" / "tests" / "data" / "grammar_golden.json"
+    cases = json.loads(golden_path.read_text())["cases"]
+    case = min((case for case in cases if case["kind"] == "library" and case["valid"]),
+               key=lambda case: len(case["tokens"]))
+    tokens = case["tokens"][:case["tokens"].index(ds.EOS_TOKEN) + 1]
+    vocab_size = stub.desc2mof.model.total_vocab_size
+
+    class FixedSequenceDecoder(torch.nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.register_buffer("script", torch.tensor(tokens))
+
+        def forward(self, memory, target_input):
+            step = torch._shape_as_tensor(target_input)[1] - 1
+            token = self.script[step.clamp_max(len(tokens) - 1)].expand(target_input.size(0))
+            # Keep both decoder inputs in the exported signature.
+            return torch.nn.functional.one_hot(token, vocab_size).float() * 20 + memory[:, 0, :1] * 0
+
+    selection_dir = out_dir / "selection"
+    selection_dir.mkdir(exist_ok=True)
+    for name in ("prop2desc_unet.onnx", "desc2mof_encoder.onnx", "mof2desc_encoder.onnx"):
+        shutil.copyfile(out_dir / name, selection_dir / name)
+    dim = stub.prop2desc.dim
+    memory = torch.randn(2, dim, stub.desc2mof.model.hid_dim)
+    target = torch.full((2, 2), ds.SOS_TOKEN, dtype=torch.int64)
+    torch.onnx.export(
+        FixedSequenceDecoder().eval(), (memory, target), str(selection_dir / "desc2mof_decoder.onnx"),
+        input_names=["memory", "target_input"], output_names=["logits"],
+        dynamic_axes={"memory": {0: "batch"}, "target_input": {0: "batch", 1: "seq"}, "logits": {0: "batch"}},
+        opset_version=17, dynamo=False,
+    )
+    train_x = rng.normal(size=(32, dim)).astype(np.float32)
+    forest = RandomForestRegressor(n_estimators=5, max_depth=3, random_state=0).fit(train_x, train_x[:, 0])
+    sk_scaler = ds.Scaler(
+        rng.normal(size=dim).astype(np.float32), rng.uniform(0.5, 1.5, dim).astype(np.float32), 9.0, 2.5,
+    )
+    stub._sk_scaler = sk_scaler
+    stub._sk_feature_importances = forest.feature_importances_
+    stub.sk_model = forest
+    meta = build_metadata(stub, "selection fixture", "a.u.")
+    (selection_dir / "metadata.json").write_text(json.dumps(meta, allow_nan=False))
+    export_random_forest(forest, selection_dir / "rf_model.onnx", dim)
+    ids = torch.tensor([tokens[:-1]])
+    with torch.no_grad():
+        scaled_desc = stub.mof2desc.model(ids, torch.ones_like(ids)).numpy()
+    raw_desc = stub._desc2mof_scaler.decode(scaled_desc)
+    prediction = sk_scaler.decode_target(forest.predict(sk_scaler.encode(raw_desc)))[0]
+    expected = {"filename": case["name"], "pred_value": float(prediction)}
+    (selection_dir / "expected.json").write_text(json.dumps(expected))
+    print(f"[OK] selection fixture for {case['name']}: expected property {prediction:.6f}")
 
 
 def main() -> None:

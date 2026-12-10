@@ -8,7 +8,11 @@ import pandas as pd
 from glob import glob
 from tqdm.auto import tqdm
 from torch.utils.data import DataLoader
-from . import __desc2mof_dir__
+from ..constants import (
+    DEFAULT_DESC2MOF_FEATURE_NAME,
+    DEFAULT_DESC2MOF_MEAN,
+    DEFAULT_DESC2MOF_STD,
+)
 from .dataset import MOFGenDataset, Scaler
 from .model import Desc2MOF
 from lightning import Trainer
@@ -23,7 +27,7 @@ _IS_INTERACTIVE = hasattr(sys, "ps1")
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("--config", type=str, default=f"{__desc2mof_dir__}/config.yml")
+    parser.add_argument("--config", type=str, required=True, help="YAML with target_data_dir and desc2mof_ckpt_dir.")
     parser.add_argument("--accelerator", type=str, default="gpu")
     parser.add_argument("--devices", type=int, default=1)
 
@@ -78,14 +82,12 @@ if __name__ == "__main__":
     )
 
     # scaler
-    feature_name_dir = config.get(
-        "feature_name_dir", f"{__desc2mof_dir__}/../desc2mof/data/feature_name.txt"
-    )
+    feature_name_dir = config.get("feature_name_dir", DEFAULT_DESC2MOF_FEATURE_NAME)
     with open(feature_name_dir, "r") as g:
         feature_names = [line.strip() for line in g.readlines()]
 
-    mean = pd.read_csv(config["mean_dir"])[feature_names]
-    std = pd.read_csv(config["std_dir"])[feature_names]
+    mean = pd.read_csv(config.get("mean_dir", DEFAULT_DESC2MOF_MEAN))[feature_names]
+    std = pd.read_csv(config.get("std_dir", DEFAULT_DESC2MOF_STD))[feature_names]
     scaler = Scaler(np.array(mean).squeeze(), np.array(std).squeeze(), 0, 1)
 
     # dataset

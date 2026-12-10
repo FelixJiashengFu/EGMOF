@@ -56,7 +56,7 @@ def _build_datamodule(cfg: Any, data_path: Optional[str | Path], task: Optional[
     dataset_cls = _dataset_cls_from_name(dataset_cls_name)
 
     if data_path:
-        dm_cfg.data_path = data_path
+        dm_cfg.data_path = str(data_path)
     resolved_path = dm_cfg.get("data_path") or dm_cfg.get("path")
     if not resolved_path:
         raise ValueError("Datamodule path is required (set datamodule.data_path or datamodule.path).")
@@ -118,7 +118,7 @@ def _build_loggers(
 ) -> list[Any]:
     logger_cfg = cfg.logger
     if log_dir:
-        logger_cfg.log_dir = log_dir
+        logger_cfg.log_dir = str(log_dir)
 
     if not logger_cfg.get("exp_name"):
         logger_cfg.exp_name = cfg.datamodule.get("task") or "prop2desc"
@@ -196,9 +196,9 @@ def run_train_prop2desc(
     task: str | None = None,
     log_dir: str | Path | None = None,
     ckpt_dir: str | Path | None = None,
-    test_only: bool = False,
+    test_only: bool | None = None,
     accelerator: str | None = None,
-    devices: str | None = None,
+    devices: str | int | list[int] | None = None,
     use_wandb: bool | None = None,
 ) -> Prop2Desc:
 
@@ -212,19 +212,19 @@ def run_train_prop2desc(
     if devices:
         cfg.trainer.devices = devices    
 
-    datamodule = _build_datamodule(cfg, data_path=data_path, task=task)
-    datamodule.setup("test" if test_only else "fit")
+    if test_only is None:
+        test_only = bool(cfg.get("test_only", False))
 
-    if not test_only:
-        datamodule.setup("fit")
+    datamodule = _build_datamodule(cfg, data_path=data_path, task=task)
+    if cfg.model.get("scaler_value") is None:
+        datamodule.set_train_dataset()
     scaler_value = _resolve_scaler_value(cfg, datamodule)
     model = _build_model(cfg, scaler_value=scaler_value)
 
     trainer = _build_trainer(cfg, log_dir=log_dir, ckpt_dir=ckpt_dir, use_wandb=use_wandb)
-    ckpt_path = cfg.get("ckpt_path", None)
+    ckpt_path = cfg.get("ckpt_path") or cfg.get("resume_from")
 
     if test_only:
-        datamodule.setup("test")
         trainer.test(model, datamodule=datamodule, ckpt_path=ckpt_path)
         return model
 
@@ -239,7 +239,7 @@ def main() -> None:
     parser.add_argument("--target", type=str, default=None, help="Target property column name.")
     parser.add_argument("--log_dir", type=str, default=None, help="Optional Lightning log directory.")
     parser.add_argument("--ckpt_dir", type=str, default=None, help="Optional checkpoint directory.")
-    parser.add_argument("--test_only", action="store_true", help="Run test instead of training.")
+    parser.add_argument("--test_only", action="store_true", default=None, help="Run test instead of training.")
     parser.add_argument("--no-wandb", action="store_true", help="Disable Weights & Biases logging.")
     args = parser.parse_args()
 

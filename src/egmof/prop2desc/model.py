@@ -160,6 +160,11 @@ class Prop2Desc(LightningModule):
         latent: Optional[torch.Tensor] = None,
     ) -> torch.Tensor:
         """Generate descriptors by running reverse diffusion."""
+        if num_samples <= 0:
+            raise ValueError("num_samples must be positive.")
+        if self.condition is not None and target is None:
+            raise ValueError("target is required for conditional descriptor sampling.")
+
         decode = self.decode
 
         if self.condition is None:
@@ -181,8 +186,8 @@ class Prop2Desc(LightningModule):
         else:
             if latent.shape != (num_samples, 1, dim):
                 raise ValueError(f"latent shape must be ({num_samples}, 1, {dim}), but got {latent.shape}")
-            x_t = latent
-            rand_imgs = latent
+            x_t = latent.to(device=self.device, dtype=self.dtype)
+            rand_imgs = x_t
 
         if return_trajectory:
             trajectory = [decode(x_t[:, :, : self.dim])]

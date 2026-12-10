@@ -215,10 +215,10 @@ tsx+N595+Custom_N18+E19  # uses custom node + edge
 ### Single MOF Generation
 
 ```python
-from egmof.builder.build_Mofs import name_to_mof
+from egmof.builder.build_MOFs import name_to_mof
 
-# Generate MOF with custom building blocks
-mof = name_to_mof("pcu+Custom_N1+Custom_E1")
+# Generate a MOF using the PORMAKE library
+mof = name_to_mof("srs+N298+E0")
 
 if mof:
     mof.write_cif("my_mof.cif")
@@ -226,7 +226,7 @@ if mof:
 
 ### Custom BB Directory
 
-If your custom building blocks are in a different location:
+Use `new_bb_dir` for the source XYZ files named `Custom_*` or `Gen_*`. Rebuilding the legacy examples with `Custom_N18` or `Custom_E30` requires their original XYZ files. The example CIFs are bundled.
 
 ```python
 mof = name_to_mof(
@@ -253,17 +253,18 @@ python -m egmof.builder.build_MOFs -s /output/dir
 python -m egmof.builder.build_MOFs -co 60.0
 
 # Full example
-python -m egmof.builder.build_MOFs -s ./cifs -co 50.0
+python -m egmof.builder.build_MOFs candidates.txt -s ./cifs -co 50.0 --new-bb-dir ./new_bbs
 ```
 
 ### Arguments
 
 | Argument | Short | Default | Description |
 |----------|-------|---------|-------------|
-| `--candidates` | `-c` | `examples/generated_cif_list.txt` | MOF name list file |
+| `candidates` | positional | `examples/generated_cif_list.txt` | MOF name list file |
 | `--save-dir` | `-s` | `examples/cifs/` | Output directory |
 | `--cutoff` | `-co` | `1e9` | Max cell length (default saves all) |
-| `--bb-dir` | `-b` | PORMAKE default | Custom BB directory |
+| `--bb-dir` | `-b` | PORMAKE default | Base building-block library |
+| `--new-bb-dir` | | `new_bbs/` | XYZ files for `Custom_*` and `Gen_*` blocks |
 | `--topo-dir` | `-t` | PORMAKE default | Custom topology directory |
 
 ```

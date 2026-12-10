@@ -11,22 +11,21 @@ on:
     paths:
       - 'egmof-rs/**'
       - 'scripts/export_onnx.py'
-      - 'src/egmof/desc2mof/**'
-      - 'src/egmof/prop2desc/**'
-      - 'src/egmof/mof2desc/**'
+      - 'src/egmof/**'
       - '.github/workflows/egmof-rs.yml'
   pull_request:
     paths:
       - 'egmof-rs/**'
       - 'scripts/export_onnx.py'
-      - 'src/egmof/desc2mof/**'
-      - 'src/egmof/prop2desc/**'
-      - 'src/egmof/mof2desc/**'
+      - 'src/egmof/**'
       - '.github/workflows/egmof-rs.yml'
   workflow_dispatch:
 
 permissions:
   contents: read
+
+env:
+  ONNXRUNTIME_VERSION: '1.32.0'
 
 concurrency:
   group: egmof-rs-${{ github.ref }}
@@ -45,6 +44,24 @@ jobs:
         working-directory: egmof-rs
     steps:
       - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v6
+        if: runner.os == 'Linux'
+        with:
+          python-version: '3.12'
+
+      - name: Provide the Linux ONNX Runtime shared library
+        if: runner.os == 'Linux'
+        run: |
+          python -m pip install "onnxruntime==$ONNXRUNTIME_VERSION"
+          runtime_dir="$RUNNER_TEMP/onnxruntime"
+          mkdir -p "$runtime_dir"
+          library="$(python -c 'import onnxruntime; from pathlib import Path; print(next((Path(onnxruntime.__file__).parent / "capi").glob("libonnxruntime.so.*")))')"
+          ln -s "$library" "$runtime_dir/libonnxruntime.so"
+          ln -s "$library" "$runtime_dir/libonnxruntime.so.1"
+          echo "ORT_LIB_LOCATION=$runtime_dir" >> "$GITHUB_ENV"
+          echo "ORT_PREFER_DYNAMIC_LINK=1" >> "$GITHUB_ENV"
+          echo "LD_LIBRARY_PATH=$runtime_dir" >> "$GITHUB_ENV"
 
       - name: Toolchain versions
         run: |
@@ -77,8 +94,7 @@ jobs:
       - name: CLI smoke test
         run: cargo run --release --locked -- generate --help
 
-  # Token-for-token beam-search parity with the original PyTorch code, plus an end-to-end
-  # `generate` run, on tiny randomly initialised models exported by the real export script.
+  # Beam parity with PyTorch and end-to-end sampling, selection, and RF prediction.
   parity:
     name: parity with PyTorch (ubuntu)
     runs-on: ubuntu-latest
@@ -101,9 +117,21 @@ jobs:
       - name: Install CPU PyTorch and the model dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install torch --index-url https://download.pytorch.org/whl/cpu
-          pip install lightning transformers "pandas<3" scikit-learn selfies omegaconf einops \
-                      pyyaml tqdm requests "numpy<2" onnx onnxscript onnxruntime
+          python -m pip install torch==2.10.0 --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install lightning==2.6.1 transformers==5.4.0 pandas==2.3.3 scikit-learn==1.8.0 \
+                      selfies==2.2.0 omegaconf==2.3.0 einops==0.8.2 pyyaml tqdm requests \
+                      numpy==1.26.4 onnx==1.23.2 "onnxruntime==$ONNXRUNTIME_VERSION"
+
+      - name: Share ONNX Runtime with the Rust parity build
+        run: |
+          runtime_dir="$RUNNER_TEMP/onnxruntime"
+          mkdir -p "$runtime_dir"
+          library="$(python -c 'import onnxruntime; from pathlib import Path; print(next((Path(onnxruntime.__file__).parent / "capi").glob("libonnxruntime.so.*")))')"
+          ln -s "$library" "$runtime_dir/libonnxruntime.so"
+          ln -s "$library" "$runtime_dir/libonnxruntime.so.1"
+          echo "ORT_LIB_LOCATION=$runtime_dir" >> "$GITHUB_ENV"
+          echo "ORT_PREFER_DYNAMIC_LINK=1" >> "$GITHUB_ENV"
+          echo "LD_LIBRARY_PATH=$runtime_dir" >> "$GITHUB_ENV"
 
       - name: Generate fixtures from the original Python code
         run: |
@@ -112,14 +140,33 @@ jobs:
           # The committed grammar golden file must equal a fresh regeneration.
           cmp "$RUNNER_TEMP/grammar/grammar_golden.json" egmof-rs/tests/data/grammar_golden.json
 
-      - name: Beam parity + end-to-end smoke run
+      - name: Beam parity, sampling and selection
         working-directory: egmof-rs
         env:
           EGMOF_PARITY_DIR: ${{ runner.temp }}/parity
         run: |
-          cargo test --release --locked --test parity -- --nocapture
-          cargo run --release --locked -- inspect --models-dir "$EGMOF_PARITY_DIR"
-          cargo run --release --locked -- generate --models-dir "$EGMOF_PARITY_DIR" \
+          cargo test --release --locked --test parity --test engine -- --nocapture
+          cargo build --release --locked
+          target/release/egmof-rs inspect --models-dir "$EGMOF_PARITY_DIR"
+          target/release/egmof-rs generate --models-dir "$EGMOF_PARITY_DIR" \
             --num-samples 4 --sampler ddim --steps 5 --max-len 48 --output "$RUNNER_TEMP/out.csv"
-          cargo run --release --locked -- generate --models-dir "$EGMOF_PARITY_DIR" \
+          target/release/egmof-rs generate --models-dir "$EGMOF_PARITY_DIR" \
             --num-samples 2 --sampler ddpm --topk 2 --max-len 16
+          target/release/egmof-rs generate --models-dir "$EGMOF_PARITY_DIR/selection" \
+            --num-samples 3 --batch-size 2 --sampler ddim --ddim-eta 0.5 --steps 5 \
+            --topk 1 --max-len 16 --constrain-grammar --wmse-target 1e12 --output "$RUNNER_TEMP/selection.csv"
+          python - "$EGMOF_PARITY_DIR/selection/expected.json" "$RUNNER_TEMP/selection.csv" <<'PY'
+          import csv
+          import json
+          import math
+          import sys
+          from pathlib import Path
+          expected = json.loads(Path(sys.argv[1]).read_text())
+          with Path(sys.argv[2]).open() as csv_file:
+              rows = list(csv.DictReader(csv_file))
+          assert len(rows) == 3, rows
+          for row in rows:
+              assert row["filename"] == expected["filename"], row
+              assert math.isfinite(float(row["wmse"])), row
+              assert math.isclose(float(row["pred_value"]), expected["pred_value"], abs_tol=1e-5), row
+          PY

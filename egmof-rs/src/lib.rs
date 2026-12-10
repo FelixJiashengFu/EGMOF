@@ -11,6 +11,7 @@
 
 pub mod beam;
 pub mod diffusion;
+pub mod engine;
 pub mod metadata;
 pub mod validator;
 pub mod wmse;

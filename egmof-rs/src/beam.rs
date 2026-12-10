@@ -20,14 +20,16 @@
 //! The decoder is abstracted behind [`StepModel`] so the search itself can be unit-tested
 //! without ONNX Runtime.
 
-use anyhow::{bail, Result};
+use std::cmp::Ordering;
+
+use anyhow::{bail, Context, Result};
 use ort::session::Session;
 use ort::value::TensorRef;
 
 use crate::metadata::Metadata;
+use crate::validator::{Grammar, Prefix};
 
-/// Highest absolute position the exported decoder supports (size of its positional
-/// table and causal mask).
+/// Positional table size for legacy model exports without a saved limit.
 pub const DECODER_MAX_POSITIONS: usize = 512;
 
 #[derive(Debug, Clone, Copy)]
@@ -60,6 +62,7 @@ pub struct OnnxStepModel<'s> {
     beam_width: usize,
     vocab: usize,
     pad: i64,
+    max_positions: usize,
     cached_rows: Vec<usize>,
     cached_memory: Vec<f32>,
 }
@@ -74,27 +77,36 @@ impl<'s> OnnxStepModel<'s> {
         meta: &Metadata,
     ) -> Result<Self> {
         let (dim, vocab, pad) = (meta.desc_dim(), meta.vocab_size, meta.special_tokens.pad);
+        if num_samples == 0 || beam_width == 0 || dim == 0 {
+            bail!("encoder requires a positive sample count, descriptor dimension and beam width");
+        }
         let enc_in = TensorRef::from_array_view(([num_samples, dim, 1usize], desc_scaled))
-            .map_err(|e| anyhow::anyhow!("{e}"))?;
+            .context("invalid desc2mof encoder input")?;
         let enc_out = encoder
             .run(ort::inputs!["desc" => enc_in])
-            .map_err(|e| anyhow::anyhow!("{e}"))?;
-        let (shape, mem) = enc_out[0]
+            .context("desc2mof encoder inference failed")?;
+        let (shape, mem) = enc_out
+            .get("memory")
+            .context("desc2mof encoder output 'memory' is missing")?
             .try_extract_tensor::<f32>()
-            .map_err(|e| anyhow::anyhow!("{e}"))?;
-        if shape.len() != 3 || shape[0] as usize != num_samples {
+            .context("desc2mof encoder memory must be float32")?;
+        if shape.len() != 3 || shape[0] as usize != num_samples || shape[1] <= 0 || shape[2] <= 0 {
             bail!("desc2mof encoder returned shape {shape:?}, expected [{num_samples}, S, H]");
         }
         let (seq_len, hidden) = (shape[1] as usize, shape[2] as usize);
+        let mem_stride = seq_len
+            .checked_mul(hidden)
+            .context("desc2mof encoder memory shape is too large")?;
         Ok(Self {
             decoder,
             memory: mem.to_vec(),
-            mem_stride: seq_len * hidden,
+            mem_stride,
             seq_len,
             hidden,
             beam_width,
             vocab,
             pad,
+            max_positions: meta.decoder_max_positions.unwrap_or(DECODER_MAX_POSITIONS),
             cached_rows: Vec::new(),
             cached_memory: Vec::new(),
         })
@@ -103,40 +115,61 @@ impl<'s> OnnxStepModel<'s> {
 
 impl StepModel for OnnxStepModel<'_> {
     fn next_logits(&mut self, rows: &[usize], tgt: &[i64], cur_len: usize) -> Result<Vec<f32>> {
+        if rows.is_empty() {
+            return Ok(Vec::new());
+        }
+        let n = rows.len();
+        if !(1..=self.max_positions).contains(&cur_len) || n.checked_mul(cur_len) != Some(tgt.len())
+        {
+            bail!(
+                "invalid desc2mof prefix shape [{n}, {cur_len}] for {} tokens",
+                tgt.len()
+            );
+        }
         // Re-gather encoder memory only when the set of live beams changes.
         if self.cached_rows != rows {
             self.cached_memory.clear();
-            self.cached_memory.reserve(rows.len() * self.mem_stride);
+            self.cached_rows.clear();
+            let len = n
+                .checked_mul(self.mem_stride)
+                .context("desc2mof memory batch is too large")?;
+            self.cached_memory
+                .try_reserve(len)
+                .context("cannot allocate desc2mof memory batch")?;
             for &r in rows {
                 let s = r / self.beam_width;
+                if s >= self.memory.len() / self.mem_stride {
+                    bail!("beam row {r} is outside the desc2mof encoder batch");
+                }
                 self.cached_memory.extend_from_slice(
                     &self.memory[s * self.mem_stride..(s + 1) * self.mem_stride],
                 );
             }
-            self.cached_rows = rows.to_vec();
+            self.cached_rows.extend_from_slice(rows);
         }
-        let n = rows.len();
         let mem = TensorRef::from_array_view((
             [n, self.seq_len, self.hidden],
             self.cached_memory.as_slice(),
         ))
-        .map_err(|e| anyhow::anyhow!("{e}"))?;
+        .context("invalid desc2mof decoder memory")?;
         let ids = tgt;
-        let tgt =
-            TensorRef::from_array_view(([n, cur_len], tgt)).map_err(|e| anyhow::anyhow!("{e}"))?;
+        let tgt = TensorRef::from_array_view(([n, cur_len], tgt))
+            .context("invalid desc2mof decoder prefixes")?;
         let out = self
             .decoder
             .run(ort::inputs!["memory" => mem, "target_input" => tgt])
-            .map_err(|e| anyhow::anyhow!("{e}"))?;
-        let (shape, logits) = out[0]
+            .context("desc2mof decoder inference failed")?;
+        let (shape, logits) = out
+            .get("logits")
+            .context("desc2mof decoder output 'logits' is missing")?
             .try_extract_tensor::<f32>()
-            .map_err(|e| anyhow::anyhow!("{e}"))?;
-        let vocab = *shape.last().unwrap_or(&0) as usize;
-        if vocab != self.vocab {
-            bail!(
-                "decoder vocabulary is {vocab}, metadata says {}",
-                self.vocab
-            );
+            .context("desc2mof decoder logits must be float32")?;
+        let vocab = self.vocab;
+        if shape.as_ref() == [n as i64, vocab as i64] {
+            return Ok(logits.to_vec());
+        }
+        if shape.as_ref() != [n as i64, cur_len as i64, vocab as i64] {
+            bail!("desc2mof decoder returned shape {shape:?}, expected [{n}, {vocab}] or [{n}, {cur_len}, {vocab}]");
         }
         // [n, cur_len, vocab] → one position per row. Like Python's `next_logits`, read the
         // output at index (number of non-[PAD] tokens − 1). Without a [PAD] in the row this is
@@ -154,43 +187,70 @@ impl StepModel for OnnxStepModel<'_> {
 
 /// GNMT length normaliser: `score / ((5 + len) / 6)^alpha` (identity when `alpha <= 0`).
 pub fn penalized_score(score: f32, len: usize, alpha: f32) -> f32 {
+    score / gnmt_penalty(len, alpha)
+}
+
+fn gnmt_penalty(len: usize, alpha: f32) -> f32 {
     if alpha <= 0.0 {
-        score
+        1.0
     } else {
-        score / ((5.0 + len as f32) / 6.0).powf(alpha)
+        ((5.0 + len as f32) / 6.0).powf(alpha)
     }
 }
 
 /// Numerically stable `log_softmax(logits / temp)`.
 pub fn log_softmax(logits: &[f32], temp: f32) -> Vec<f32> {
-    let max_v = logits
+    let distribution = LogDistribution::new(logits, temp);
+    logits
         .iter()
-        .fold(f32::NEG_INFINITY, |m, &v| m.max(v / temp));
-    let mut out: Vec<f32> = logits.iter().map(|&v| v / temp - max_v).collect();
-    let log_z = out.iter().map(|s| s.exp()).sum::<f32>().ln();
-    for s in &mut out {
-        *s -= log_z;
-    }
-    out
+        .map(|&v| distribution.log_probability(v))
+        .collect()
 }
 
-/// Indices of the `k` largest values, best first.
-fn top_k(values: &[f32], k: usize) -> Vec<usize> {
-    let mut idx: Vec<usize> = (0..values.len()).collect();
-    let k = k.min(idx.len());
-    if k == 0 {
-        return Vec::new();
-    }
-    let cmp = |a: &usize, b: &usize| values[*b].total_cmp(&values[*a]).then(a.cmp(b));
-    if k < idx.len() {
-        idx.select_nth_unstable_by(k - 1, cmp);
-        idx.truncate(k);
-    }
-    idx.sort_unstable_by(cmp);
-    idx
+struct LogDistribution {
+    max: f32,
+    inv_temp: f64,
+    log_z: f32,
 }
 
-#[derive(Clone)]
+impl LogDistribution {
+    fn new(logits: &[f32], temp: f32) -> Self {
+        let mut distribution = Self {
+            max: logits.iter().copied().fold(f32::NEG_INFINITY, f32::max),
+            inv_temp: 1.0 / f64::from(temp),
+            log_z: 0.0,
+        };
+        distribution.log_z = logits
+            .iter()
+            .map(|&v| distribution.centered(v).exp())
+            .sum::<f32>()
+            .ln();
+        distribution
+    }
+
+    fn centered(&self, logit: f32) -> f32 {
+        // Subtract before dividing. f64 also keeps the difference between opposite
+        // finite f32 extremes representable at high temperatures.
+        ((f64::from(logit) - f64::from(self.max)) * self.inv_temp) as f32
+    }
+
+    fn log_probability(&self, logit: f32) -> f32 {
+        self.centered(logit) - self.log_z
+    }
+}
+
+fn keep_best<T>(items: &mut Vec<T>, k: usize, compare: impl Fn(&T, &T) -> Ordering) {
+    retain_best(items, k, &compare);
+    items.sort_unstable_by(compare);
+}
+
+fn retain_best<T>(items: &mut Vec<T>, k: usize, compare: impl Fn(&T, &T) -> Ordering) {
+    if items.len() > k {
+        items.select_nth_unstable_by(k, compare);
+        items.truncate(k);
+    }
+}
+
 struct Candidate {
     select: f32,
     raw: f32,
@@ -198,6 +258,18 @@ struct Candidate {
     token: i64,
     finished: bool,
     len: usize,
+    rank: usize,
+    prefix: Option<Prefix>,
+}
+
+impl Candidate {
+    fn best_first(&self, other: &Self) -> Ordering {
+        other
+            .select
+            .total_cmp(&self.select)
+            .then(self.parent.cmp(&other.parent))
+            .then(self.rank.cmp(&other.rank))
+    }
 }
 
 /// Run beam search. Returns `num_samples * beam_width` sequences (leading `[SOS]` kept,
@@ -208,24 +280,46 @@ pub fn beam_search<M: StepModel>(
     cfg: &BeamConfig,
     meta: &Metadata,
 ) -> Result<Vec<Vec<i64>>> {
+    beam_search_with_options(model, num_samples, cfg, meta, false)
+}
+
+/// Beam search with optional canonical grammar constraints. Grammar masking keeps the
+/// model's original full-vocabulary log probabilities when comparing surviving beams.
+pub fn beam_search_with_options<M: StepModel>(
+    model: &mut M,
+    num_samples: usize,
+    cfg: &BeamConfig,
+    meta: &Metadata,
+    constrained: bool,
+) -> Result<Vec<Vec<i64>>> {
+    validate_config(cfg, meta)?;
     let k = cfg.beam_width;
     let vocab = meta.vocab_size;
-    if k == 0 || k > vocab {
-        bail!("beam width must be in 1..={vocab}, got {k}");
-    }
-    if cfg.max_len == 0 || cfg.max_len > DECODER_MAX_POSITIONS {
-        bail!(
-            "max_len must be in 1..={DECODER_MAX_POSITIONS}, got {}",
-            cfg.max_len
-        );
-    }
     let temp = cfg.temperature.max(1e-5);
     let (sos, eos, pad) = (
         meta.special_tokens.sos,
         meta.special_tokens.eos,
         meta.special_tokens.pad,
     );
-    let n_beams = num_samples * k;
+    let n_beams = num_samples
+        .checked_mul(k)
+        .context("beam count is too large")?;
+    if n_beams == 0 {
+        return Ok(Vec::new());
+    }
+    let grammar = constrained.then(|| Grammar::new(meta));
+    if let Some(grammar) = &grammar {
+        if !(0..vocab).any(|tok| {
+            grammar
+                .advance(Prefix::Topology, tok, cfg.max_len - 1)
+                .is_some()
+        }) {
+            bail!(
+                "no topology can finish within max_len={} under grammar constraints",
+                cfg.max_len
+            );
+        }
+    }
 
     // Flat state, index = sample * k + beam. Only beam 0 is alive at the start, which is
     // the same as Python starting from a single beam.
@@ -235,41 +329,54 @@ pub fn beam_search<M: StepModel>(
         .collect();
     let mut lens = vec![0usize; n_beams];
     let mut finished = vec![false; n_beams];
+    let mut prefixes = vec![constrained.then_some(Prefix::Topology); n_beams];
+    let mut cands = Vec::new();
+    let mut choices = Vec::new();
+    let mut rows = Vec::new();
+    let mut tgt = Vec::new();
 
     for step in 0..cfg.max_len {
         let cur_len = step + 1;
         // Beams with -inf score are placeholders at step 0; treat them as frozen.
-        let rows: Vec<usize> = (0..n_beams)
-            .filter(|&i| !finished[i] && raw[i].is_finite())
-            .collect();
+        rows.clear();
+        rows.extend((0..n_beams).filter(|&i| !finished[i] && raw[i].is_finite()));
         if rows.is_empty() {
             break;
         }
-        let mut tgt = Vec::with_capacity(rows.len() * cur_len);
+        let prefix_len = rows
+            .len()
+            .checked_mul(cur_len)
+            .context("beam prefix batch is too large")?;
+        tgt.clear();
+        tgt.try_reserve(prefix_len)
+            .context("cannot allocate decoder prefixes")?;
         for &r in &rows {
             tgt.extend_from_slice(&seqs[r]);
         }
         let logits = model.next_logits(&rows, &tgt, cur_len)?;
-        if logits.len() != rows.len() * vocab {
+        let expected = rows
+            .len()
+            .checked_mul(vocab)
+            .context("beam logits batch is too large")?;
+        if logits.len() != expected {
             bail!(
                 "step model returned {} logits, expected {}",
                 logits.len(),
-                rows.len() * vocab
+                expected
             );
         }
 
-        let mut row_of = vec![usize::MAX; n_beams];
-        for (i, &r) in rows.iter().enumerate() {
-            row_of[r] = i;
-        }
+        let mut logit_rows = logits.chunks_exact(vocab);
+        let live_penalty = gnmt_penalty(cur_len, cfg.length_penalty_alpha);
 
         let mut new_seqs = Vec::with_capacity(n_beams);
         let mut new_raw = Vec::with_capacity(n_beams);
         let mut new_lens = Vec::with_capacity(n_beams);
         let mut new_fin = Vec::with_capacity(n_beams);
+        let mut new_prefixes = Vec::with_capacity(n_beams);
 
         for s in 0..num_samples {
-            let mut cands: Vec<Candidate> = Vec::with_capacity(k * k);
+            cands.clear();
             for b in s * k..(s + 1) * k {
                 if !raw[b].is_finite() {
                     continue;
@@ -282,43 +389,88 @@ pub fn beam_search<M: StepModel>(
                         token: pad,
                         finished: true,
                         len: lens[b],
+                        rank: 0,
+                        prefix: prefixes[b],
                     });
                     continue;
                 }
-                let i = row_of[b];
-                let lp = log_softmax(&logits[i * vocab..(i + 1) * vocab], temp);
-                let len = lens[b] + 1;
-                for tok in top_k(&lp, k) {
-                    let r = raw[b] + lp[tok];
+                let row = logit_rows
+                    .next()
+                    .context("decoder omitted live beam logits")?;
+                let distribution = LogDistribution::new(row, temp);
+                if !distribution.log_z.is_finite() {
+                    bail!(
+                        "decoder supplied invalid logits for sample {s}, beam {}, step {cur_len}",
+                        b % k
+                    );
+                }
+                choices.clear();
+                for (tok, &logit) in row.iter().enumerate() {
+                    let lp = distribution.log_probability(logit);
+                    if !lp.is_finite() {
+                        continue;
+                    }
+                    let prefix = match (&grammar, prefixes[b]) {
+                        (Some(grammar), Some(prefix)) => {
+                            let Some(next) = grammar.advance(prefix, tok, cfg.max_len - cur_len)
+                            else {
+                                continue;
+                            };
+                            Some(next)
+                        }
+                        _ => None,
+                    };
+                    choices.push((tok, lp, prefix));
+                }
+                keep_best(&mut choices, k, |a, b| {
+                    b.1.total_cmp(&a.1).then(a.0.cmp(&b.0))
+                });
+                for (rank, &(tok, lp, prefix)) in choices.iter().enumerate() {
+                    let r = raw[b] + lp;
+                    if !r.is_finite() {
+                        continue;
+                    }
                     cands.push(Candidate {
-                        select: penalized_score(r, len, cfg.length_penalty_alpha),
+                        select: r / live_penalty,
                         raw: r,
                         parent: b,
                         token: tok as i64,
                         finished: tok as i64 == eos,
-                        len,
+                        len: cur_len,
+                        rank,
+                        prefix,
                     });
                 }
+                // A discarded candidate cannot beat the k candidates already ahead of it.
+                // This bounds the sample's temporary candidate storage by 2k.
+                retain_best(&mut cands, k, Candidate::best_first);
             }
-            cands.sort_by(|a, b| b.select.total_cmp(&a.select));
+            if cands.is_empty() {
+                bail!("decoder supplied no usable continuation for sample {s} at step {cur_len}");
+            }
+            keep_best(&mut cands, k, Candidate::best_first);
             for slot in 0..k {
                 match cands.get(slot) {
                     Some(c) => {
-                        let mut sq = seqs[c.parent].clone();
+                        let mut sq = Vec::with_capacity(cur_len + 1);
+                        sq.extend_from_slice(&seqs[c.parent]);
                         sq.push(c.token);
                         new_seqs.push(sq);
                         new_raw.push(c.raw);
                         new_lens.push(c.len);
                         new_fin.push(c.finished);
+                        new_prefixes.push(c.prefix);
                     }
                     None => {
-                        // Fewer live candidates than beams (only possible with a tiny vocab).
+                        // A constrained or model-masked row can have fewer than k choices.
+                        // Keep an invalid placeholder so downstream grouping retains its shape.
                         let mut sq = vec![sos];
                         sq.resize(cur_len + 1, pad);
                         new_seqs.push(sq);
                         new_raw.push(f32::NEG_INFINITY);
                         new_lens.push(0);
                         new_fin.push(true);
+                        new_prefixes.push(None);
                     }
                 }
             }
@@ -327,12 +479,36 @@ pub fn beam_search<M: StepModel>(
         raw = new_raw;
         lens = new_lens;
         finished = new_fin;
+        prefixes = new_prefixes;
     }
     Ok(seqs)
 }
 
+fn validate_config(cfg: &BeamConfig, meta: &Metadata) -> Result<()> {
+    if !(1..=meta.vocab_size).contains(&cfg.beam_width) {
+        bail!(
+            "beam width must be in 1..={}, got {}",
+            meta.vocab_size,
+            cfg.beam_width
+        );
+    }
+    let max_positions = meta.decoder_max_positions.unwrap_or(DECODER_MAX_POSITIONS);
+    if !(1..=max_positions).contains(&cfg.max_len) {
+        bail!(
+            "max_len must be in 1..={max_positions}, got {}",
+            cfg.max_len
+        );
+    }
+    if !cfg.temperature.is_finite() || cfg.temperature <= 0.0 {
+        bail!("temperature must be finite and positive");
+    }
+    if !cfg.length_penalty_alpha.is_finite() || cfg.length_penalty_alpha < 0.0 {
+        bail!("length penalty must be finite and non-negative");
+    }
+    Ok(())
+}
+
 /// Convenience wrapper used by the CLI: encoder + decoder ONNX sessions → beams.
-#[allow(clippy::too_many_arguments)]
 pub fn generate_beam(
     encoder_sess: &mut Session,
     decoder_sess: &mut Session,
@@ -341,6 +517,31 @@ pub fn generate_beam(
     cfg: &BeamConfig,
     meta: &Metadata,
 ) -> Result<Vec<Vec<i64>>> {
+    generate_beam_with_options(
+        encoder_sess,
+        decoder_sess,
+        desc_scaled,
+        num_samples,
+        cfg,
+        meta,
+        false,
+    )
+}
+
+/// Encoder + decoder ONNX sessions with optional grammar constraints.
+pub fn generate_beam_with_options(
+    encoder_sess: &mut Session,
+    decoder_sess: &mut Session,
+    desc_scaled: &[f32],
+    num_samples: usize,
+    cfg: &BeamConfig,
+    meta: &Metadata,
+    constrained: bool,
+) -> Result<Vec<Vec<i64>>> {
+    validate_config(cfg, meta)?;
+    if num_samples == 0 && desc_scaled.is_empty() {
+        return Ok(Vec::new());
+    }
     let mut model = OnnxStepModel::new(
         encoder_sess,
         decoder_sess,
@@ -349,7 +550,7 @@ pub fn generate_beam(
         cfg.beam_width,
         meta,
     )?;
-    beam_search(&mut model, num_samples, cfg, meta)
+    beam_search_with_options(&mut model, num_samples, cfg, meta, constrained)
 }
 
 #[cfg(test)]
@@ -365,12 +566,23 @@ mod tests {
         // Higher temperature flattens the distribution.
         let hot = log_softmax(&[1.0, 2.0, 3.0], 10.0);
         assert!(hot[2] - hot[0] < lp[2] - lp[0]);
+        assert_eq!(
+            log_softmax(&[-f32::MAX, f32::MAX], f32::MAX),
+            log_softmax(&[-1.0, 1.0], 1.0)
+        );
+        assert_eq!(
+            log_softmax(&[f32::NEG_INFINITY, f32::MAX], 1e-5),
+            [f32::NEG_INFINITY, 0.0]
+        );
     }
 
     #[test]
     fn top_k_is_sorted_and_stable() {
-        assert_eq!(top_k(&[0.1, 0.9, 0.5, 0.9], 3), vec![1, 3, 2]);
-        assert_eq!(top_k(&[0.1], 5), vec![0]);
+        let mut items: Vec<_> = [0.1_f32, 0.9, 0.5, 0.9].into_iter().enumerate().collect();
+        keep_best(&mut items, 3, |a, b| {
+            b.1.total_cmp(&a.1).then(a.0.cmp(&b.0))
+        });
+        assert_eq!(items, vec![(1, 0.9), (3, 0.9), (2, 0.5)]);
     }
 
     #[test]

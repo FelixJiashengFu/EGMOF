@@ -4,6 +4,7 @@
 //! from the real vocabulary and building-block library; every expected verdict, failure
 //! reason and name in it was returned by the Python functions themselves.
 
+use egmof_rs::beam::{beam_search, beam_search_with_options, BeamConfig, StepModel};
 use egmof_rs::metadata::Metadata;
 use egmof_rs::validator::{check, decode_token2mof, is_valid, novel_linker_count, Invalid};
 use serde_json::Value;
@@ -107,4 +108,107 @@ fn library_mofs_are_valid_and_not_novel() {
         assert!(is_valid(&seq, &meta));
         assert_eq!(novel_linker_count(&seq, &meta), 0, "{}", c["name"]);
     }
+}
+
+struct ScriptedDecoder {
+    vocab: usize,
+    // At every step the second token is preferred to the first.
+    steps: Vec<(i64, i64)>,
+}
+
+impl StepModel for ScriptedDecoder {
+    fn next_logits(
+        &mut self,
+        rows: &[usize],
+        _tgt: &[i64],
+        cur_len: usize,
+    ) -> anyhow::Result<Vec<f32>> {
+        let mut logits = vec![f32::NEG_INFINITY; rows.len() * self.vocab];
+        let (expected, preferred) = self.steps[cur_len - 1];
+        for row in logits.chunks_exact_mut(self.vocab) {
+            row[expected as usize] = 0.0;
+            row[preferred as usize] = 10.0;
+        }
+        Ok(logits)
+    }
+}
+
+#[test]
+fn constrained_search_keeps_valid_library_beams_grouped_with_placeholders() {
+    let (meta, cases) = load();
+    let st = &meta.special_tokens;
+    let expected = cases
+        .iter()
+        .filter(|case| case["kind"] == "library")
+        .map(|case| {
+            tokens(case)
+                .into_iter()
+                .take_while(|&tok| tok != st.pad)
+                .collect::<Vec<_>>()
+        })
+        .min_by_key(Vec::len)
+        .unwrap();
+    assert_eq!(expected.last(), Some(&st.eos));
+    let cfg = BeamConfig {
+        beam_width: 2,
+        temperature: 1.0,
+        max_len: expected.len(),
+        length_penalty_alpha: 0.0,
+    };
+    let mut model = ScriptedDecoder {
+        vocab: meta.vocab_size,
+        steps: expected.iter().map(|&token| (token, st.sos)).collect(),
+    };
+    let unconstrained = beam_search(&mut model, 2, &cfg, &meta).unwrap();
+    assert!(!is_valid(&unconstrained[0], &meta));
+    let constrained = beam_search_with_options(&mut model, 2, &cfg, &meta, true).unwrap();
+    assert_eq!(constrained.len(), 4);
+    let expected: Vec<_> = std::iter::once(st.sos).chain(expected).collect();
+    for sample in constrained.as_chunks::<2>().0 {
+        assert_eq!(sample[0], expected);
+        assert!(is_valid(&sample[0], &meta));
+        assert!(!is_valid(&sample[1], &meta));
+    }
+}
+
+#[test]
+fn constrained_search_reserves_space_for_linker_connections_and_eos() {
+    let (mut meta, _) = load();
+    let topo = meta.ranges.topo_start;
+    let cn2 = meta.ranges.cn_start;
+    let lr = meta.lr_token_id;
+    let carbon = meta.vocab_decode.iter().position(|s| s == "[C]").unwrap() as i64;
+    let st = &meta.special_tokens;
+    meta.topo_cn_dict.clear();
+    meta.topo_cn_dict.insert(topo.to_string(), vec![2]);
+    meta.bb_cn_dict.clear();
+    let mut model = ScriptedDecoder {
+        vocab: meta.vocab_size,
+        steps: vec![
+            (topo, st.sos),
+            (cn2, st.eos),
+            (carbon, st.sep),
+            (lr, carbon),
+            (lr, carbon),
+            (st.sep, carbon),
+            (st.eos, st.sep),
+        ],
+    };
+    let mut cfg = BeamConfig {
+        beam_width: 1,
+        temperature: 1.0,
+        max_len: model.steps.len(),
+        length_penalty_alpha: 0.6,
+    };
+    let seqs = beam_search_with_options(&mut model, 1, &cfg, &meta, true).unwrap();
+    assert_eq!(seqs[0], [st.sos, topo, cn2, carbon, lr, lr, st.sep, st.eos]);
+    assert!(is_valid(&seqs[0], &meta));
+    assert_eq!(novel_linker_count(&seqs[0], &meta), 1);
+
+    // With too little budget to finish this branch, layer 3 cannot start it.
+    cfg.max_len -= 1;
+    assert!(beam_search_with_options(&mut model, 1, &cfg, &meta, true)
+        .unwrap_err()
+        .to_string()
+        .contains("no usable continuation"));
 }

@@ -1416,6 +1416,7 @@ class Decoder(nn.Module):
 
         self.token_embedding = TokenEmbedding(total_vocab_size, hid_dim)
         self.pos_decoder = PositionalEncodingOnly(hid_dim)
+        self.max_token_len = config.get("max_token_len", self.pos_decoder.pe.shape[1])
         self.decoder = TransformerDecoder(
             hid_dim, num_layers=decoder_layers, num_heads=num_heads
         )
@@ -1679,7 +1680,7 @@ class Decoder(nn.Module):
         desc: torch.Tensor,
         beam_width: int = 5,
         temperature: float = 1.0,
-        max_token_len: int = 512,
+        max_token_len: int | None = None,
         # NEW: GNMT length penalty 옵션
         use_gnmt_length_penalty: bool = False,
         length_penalty_alpha: float = 0.6,
@@ -1688,6 +1689,9 @@ class Decoder(nn.Module):
         device = desc.device
         B = desc.size(0)
         V = self.total_vocab_size
+        max_token_len = self.max_token_len if max_token_len is None else max_token_len
+        if not 1 <= max_token_len <= self.pos_decoder.pe.shape[1]:
+            raise ValueError(f"max_token_len must be between 1 and {self.pos_decoder.pe.shape[1]}.")
 
         # ------------------------------------------------------------
         # 1) Encoder

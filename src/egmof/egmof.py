@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from pickle import UnpicklingError
 from typing import List, Literal, Optional, Union
 
 # import joblib
@@ -69,6 +70,10 @@ class EGMOF:
         self.desc2mof: Optional[Desc2MOFModel] = None
         self.mof2desc: Optional[object] = None
         self.sk_model: Optional[object] = None
+        self._desc2mof_config: dict = {}
+        self._desc2mof_feature_names: list[str] = []
+        self._desc2mof_feature_name_path = Path(DEFAULT_DESC2MOF_FEATURE_NAME)
+        self._desc2mof_scaler: Scaler | None = None
         self._sk_feature_importances: Optional[list[float]] = None
         self._sk_scaler: Optional[object] = None
         self.setup()
@@ -92,20 +97,21 @@ class EGMOF:
             skmodel_path = _require_ckpt(
                 Path(self.skmodel_ckpt_dir).name,
                 Path(self.skmodel_ckpt_dir).parent,
+                "rf",
             )
             import joblib
+            import sklearn
 
-            self.sk_model = joblib.load(skmodel_path)
-            self._sk_feature_importances = self.sk_model.feature_importances_.tolist()
-        else:
-            print(
-                "WARNING: skmodel not provided. Guided Decoding (WMSE calculation) will be skipped.\n\n"
-                "To download sklearn model:\n"
-                "  from egmof import download_rf\n"
-                "  download_rf()\n"
-                f"See: {ZENODO_RECORD}\n\n"
-                "Or use prop2desc_config_path containing 'feature_importances' for WMSE.\n"
-            )
+            try:
+                self.sk_model = joblib.load(skmodel_path)
+            except (AttributeError, ImportError, TypeError, UnpicklingError, ValueError) as error:
+                raise RuntimeError(
+                    f"Failed to load the Random Forest checkpoint {skmodel_path} with "
+                    f"scikit-learn {sklearn.__version__}. Use the scikit-learn version that "
+                    "produced the checkpoint or retrain the Random Forest."
+                ) from error
+            importances = self.sk_model.feature_importances_.tolist()
+            self._sk_feature_importances = importances if any(importances) else None
 
         if self.prop2desc_config_path:
             scaler, fi_from_yaml = _load_sk_scaler(self.prop2desc_config_path)
@@ -123,7 +129,7 @@ class EGMOF:
         )
 
     def _load_pretrained_mof2desc(self):
-        if not hasattr(self, "_desc2mof_scaler") or self._desc2mof_scaler is None:
+        if self._desc2mof_scaler is None:
             self._load_pretrained_desc2mof()
         self.load_mof2desc(
             ckpt_path=DEFAULT_MOF2DESC_CKPT,
@@ -135,6 +141,7 @@ class EGMOF:
         ckpt_path = _require_ckpt(
             Path(ckpt_path).name,
             Path(ckpt_path).parent,
+            "prop2desc",
         )
         config_path = Path(config_path)
         if not config_path.exists():
@@ -173,6 +180,7 @@ class EGMOF:
         ckpt_path = _require_ckpt(
             Path(ckpt_path).name,
             Path(ckpt_path).parent,
+            "desc2mof",
         )
         config_path = Path(config_path)
         mean_path = Path(mean_path)
@@ -199,23 +207,14 @@ class EGMOF:
         with open(config_path, "r") as f:
             config = yaml.safe_load(f)
 
-        # Load scaler
-        with open(feature_name_path, "r") as f:
-            feature_names = [line.strip() for line in f.readlines()]
-
-        mean = pd.read_csv(mean_path)[feature_names]
-        std = pd.read_csv(std_path)[feature_names]
-        scaler = Scaler(
-            np.array(mean).squeeze(),
-            np.array(std).squeeze(),
-            0,  # target_mean
-            1,  # target_std
-        )
+        feature_names = load_feature_names(feature_name_path)
+        scaler = create_scaler(mean_path, std_path, feature_names)
 
         # Load model
         self.desc2mof = Desc2MOFModel.load_from_checkpoint(
             ckpt_path,
             config=config,
+            map_location="cpu",
             strict=False,
             weights_only=False,
         )
@@ -223,6 +222,7 @@ class EGMOF:
         # Store for later use
         self._desc2mof_scaler = scaler
         self._desc2mof_feature_names = feature_names
+        self._desc2mof_feature_name_path = feature_name_path
         self._desc2mof_config = config
 
     def load_mof2desc(
@@ -241,6 +241,7 @@ class EGMOF:
         ckpt_path = _require_ckpt(
             Path(ckpt_path).name,
             Path(ckpt_path).parent,
+            "mof2desc",
         )
         config_path = Path(config_path)
         if not config_path.exists():
@@ -262,6 +263,7 @@ class EGMOF:
             ckpt_path,
             config=config,
             scaler=scaler,
+            map_location="cpu",
             strict=False,
             weights_only=False,
         )
@@ -303,8 +305,8 @@ class EGMOF:
         train_data_dir: Optional[str | Path] = None,
         val_data_dir: Optional[str | Path] = None,
         test_data_dir: Optional[str | Path] = None,
-        accelerator: str = "gpu",
-        devices: int = 1,
+        accelerator: str | None = None,
+        devices: int | list[int] | None = None,
         max_epochs: int = 200,
         log_dir: str = "./logs_desc2mof",
         ckpt_dir: str = "./ckpt_desc2mof",
@@ -314,18 +316,13 @@ class EGMOF:
 
         config = load_config(config_path)
 
-        feature_names = load_feature_names(
-            config.get("feature_name_dir", DEFAULT_DESC2MOF_FEATURE_NAME)
+        feature_name_path = Path(config.get("feature_name_dir", DEFAULT_DESC2MOF_FEATURE_NAME))
+        feature_names = load_feature_names(feature_name_path)
+        scaler = create_scaler(
+            config.get("mean_dir", DEFAULT_DESC2MOF_MEAN),
+            config.get("std_dir", DEFAULT_DESC2MOF_STD),
+            feature_names,
         )
-
-        if hasattr(self, "_desc2mof_scaler") and self._desc2mof_scaler is not None:
-            scaler = self._desc2mof_scaler
-        else:
-            scaler = create_scaler(
-                config["mean_dir"],
-                config["std_dir"],
-                feature_names,
-            )
 
         train_dir = train_data_dir or config.get("train_data_dir")
         val_dir = val_data_dir or config.get("val_data_dir")
@@ -337,13 +334,17 @@ class EGMOF:
             train_dir=train_dir,
             val_dir=val_dir,
             test_dir=test_dir,
-            accelerator=accelerator,
-            devices=devices,
+            accelerator=accelerator or self.accelerator,
+            devices=self.devices if devices is None else devices,
             max_epochs=max_epochs,
             log_dir=log_dir,
             ckpt_dir=ckpt_dir,
         )
 
+        self._desc2mof_scaler = scaler
+        self._desc2mof_feature_names = feature_names
+        self._desc2mof_feature_name_path = feature_name_path
+        self._desc2mof_config = config
         return self.desc2mof
 
     def train_mof2desc(
@@ -352,8 +353,8 @@ class EGMOF:
         train_data_dir: Optional[str | Path] = None,
         valid_data_dir: Optional[str | Path] = None,
         test_data_dir: Optional[str | Path] = None,
-        accelerator: str = "gpu",
-        devices: int = 1,
+        accelerator: str | None = None,
+        devices: int | list[int] | None = None,
         max_epochs: int = 500,
         log_dir: str = "./logs_mof2desc",
         ckpt_dir: str = "./ckpt_mof2desc",
@@ -363,16 +364,15 @@ class EGMOF:
 
         config = load_config(config_path)
 
-        feature_names = load_feature_names(
-            config.get("feature_name_dir", DEFAULT_DESC2MOF_FEATURE_NAME)
-        )
+        config.setdefault("feature_name_dir", str(self._desc2mof_feature_name_path))
+        feature_names = load_feature_names(config["feature_name_dir"])
 
-        if hasattr(self, "_desc2mof_scaler") and self._desc2mof_scaler is not None:
+        if self._desc2mof_scaler is not None and feature_names == self._desc2mof_feature_names:
             scaler = self._desc2mof_scaler
         else:
             scaler = create_scaler(
-                config["mean_dir"],
-                config["std_dir"],
+                config.get("mean_dir", DEFAULT_DESC2MOF_MEAN),
+                config.get("std_dir", DEFAULT_DESC2MOF_STD),
                 feature_names,
             )
 
@@ -386,8 +386,8 @@ class EGMOF:
             train_dir=train_dir,
             valid_dir=valid_dir,
             test_dir=test_dir,
-            accelerator=accelerator,
-            devices=devices,
+            accelerator=accelerator or self.accelerator,
+            devices=self.devices if devices is None else devices,
             max_epochs=max_epochs,
             log_dir=log_dir,
             ckpt_dir=ckpt_dir,
@@ -448,7 +448,8 @@ class EGMOF:
         self.sk_model = result["model"]
         self._sk_model = result["model"]
         self._sk_scaler = result["scaler"]
-        self._sk_feature_importances = result["feature_importances"]
+        importances = result["feature_importances"]
+        self._sk_feature_importances = importances if any(importances) else None
         return result
 
     def _generate(
@@ -483,11 +484,18 @@ class EGMOF:
 
         Returns:
             DataFrame with generated MOFs (if output_type='df') or list of MOF names.
-            If return_descriptor=True, returns (result, descriptor_df) tuple.
+            If return_descriptor=True, includes predicted descriptor columns in the DataFrame.
         """
+        if num_samples <= 0:
+            raise ValueError("num_samples must be positive.")
+        if output_type not in {"df", "token"}:
+            raise ValueError(f"Unknown output_type: {output_type}")
         if self.prop2desc is None:
             raise ValueError("prop2desc not loaded. Please load or train first.")
+        if self.desc2mof is None or self.mof2desc is None:
+            raise ValueError("desc2mof/mof2desc not loaded. Please load or train first.")
 
+        self.prop2desc.to(self.accelerator).eval()
         desc_tensor = self.prop2desc.sample(
             num_samples=num_samples,
             target=target_value,
@@ -495,24 +503,17 @@ class EGMOF:
         if len(desc_tensor.shape) == 3:
             desc_tensor = desc_tensor.squeeze(1)
 
-        if self.desc2mof is None or self.mof2desc is None:
-            raise ValueError(
-                "desc2mof/mof2desc not loaded. Please load or train first."
-            )
-
-        device = self.accelerator if self.accelerator in ["cuda", "cpu"] else "cuda"
-
-        all_output, mof_names, target_data = run_desc2mof(
+        all_output, _, target_data = run_desc2mof(
             model=self.desc2mof.model,
             target_desc=desc_tensor,
             scaler=self._desc2mof_scaler,
             feature_names=self._desc2mof_feature_names,
-            feature_name_dir=DEFAULT_DESC2MOF_FEATURE_NAME,
+            feature_name_dir=self._desc2mof_feature_name_path,
             topk=topk,
             temperature=temperature,
             batch_size=batch_size,
             num_workers=num_workers,
-            device=device,
+            device=self.accelerator,
         )
 
         weights = getattr(self, "_sk_feature_importances", None)
@@ -523,9 +524,7 @@ class EGMOF:
                 "Guided Decoding (WMSE calculation) will be skipped."
             )
 
-        desc2mof_scaler = getattr(self, "_desc2mof_scaler", None)
-
-        valid_df, _, log_list = run_mof2desc_and_select(
+        valid_df, _, _ = run_mof2desc_and_select(
             model=self.mof2desc,
             all_output=all_output,
             target_data=target_data,
@@ -533,12 +532,12 @@ class EGMOF:
             weights=weights,
             sk_model=self.sk_model,
             sk_scaler=getattr(self, "_sk_scaler", None),
-            desc2mof_scaler=desc2mof_scaler,
+            desc2mof_scaler=self._desc2mof_scaler,
             topk=topk,
             wmse_target=wmse_target,
             batch_size=batch_size,
             num_workers=num_workers,
-            device=device,
+            device=self.accelerator,
             return_descriptor=return_descriptor,
             feature_names=self._desc2mof_feature_names,
         )
@@ -547,10 +546,7 @@ class EGMOF:
 
         if output_type == "df":
             return valid_df
-        elif output_type == "token":
-            return valid_df["filename"].tolist()
-        else:
-            raise ValueError(f"Unknown output_type: {output_type}")
+        return valid_df["filename"].tolist()
 
     def generate(
         self,

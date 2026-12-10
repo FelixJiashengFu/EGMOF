@@ -9,14 +9,17 @@ import pandas as pd
 from glob import glob
 from tqdm.auto import tqdm
 from torch.utils.data import DataLoader
-from . import __desc2mof_dir__
+from ..constants import (
+    DEFAULT_DESC2MOF_CONFIG,
+    DEFAULT_DESC2MOF_FEATURE_NAME,
+    DEFAULT_DESC2MOF_MEAN,
+    DEFAULT_DESC2MOF_STD,
+)
 from .dataset import CSVDataset, Scaler
 from .model import Desc2MOF
-from lightning import Trainer
-from lightning.callbacks import ModelCheckpoint
-from lightning.callbacks.early_stopping import EarlyStopping
-import lightning as pl
-from lightning.strategies import DDPStrategy
+from lightning.pytorch import Trainer
+from lightning.pytorch.callbacks import ModelCheckpoint
+import lightning.pytorch as pl
 
 torch.multiprocessing.set_sharing_strategy("file_system")
 
@@ -26,7 +29,7 @@ _IS_INTERACTIVE = hasattr(sys, "ps1")
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("--config", type=str, default=f"{__desc2mof_dir__}/config.yml")
+    parser.add_argument("--config", type=str, default=DEFAULT_DESC2MOF_CONFIG)
     parser.add_argument(
         "--is_test", action=argparse.BooleanOptionalAction, default=False
     )
@@ -122,14 +125,12 @@ if __name__ == "__main__":
     )
 
     # scaler
-    feature_name_dir = config.get(
-        "feature_name_dir", f"{__desc2mof_dir__}/../desc2mof/data/feature_name.txt"
-    )
+    feature_name_dir = config.get("feature_name_dir", DEFAULT_DESC2MOF_FEATURE_NAME)
     with open(feature_name_dir, "r") as g:
         feature_names = [line.strip() for line in g.readlines()]
 
-    mean = pd.read_csv(config["mean_dir"])[feature_names]
-    std = pd.read_csv(config["std_dir"])[feature_names]
+    mean = pd.read_csv(config.get("mean_dir", DEFAULT_DESC2MOF_MEAN))[feature_names]
+    std = pd.read_csv(config.get("std_dir", DEFAULT_DESC2MOF_STD))[feature_names]
     scaler = Scaler(np.array(mean).squeeze(), np.array(std).squeeze(), 0, 1)
 
     # dataset

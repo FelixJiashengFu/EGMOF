@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Chapter 6 · Judging the output: adsorption, GCMC and generative metrics · EGMOF</title><link rel="stylesheet" href="../../../reading.css"></head>
+<body><header><nav aria-label="Navigation"><a href="../../../index.html">EGMOF · Site home</a>
+<a href="../README.html">Chapter index</a><a href="https://github.com/FelixJiashengFu/EGMOF/blob/main/docs/guide/en/06-evaluation-adsorption.md">Markdown source</a></nav></header>
+<main><h1 id="chapter-6--judging-the-output-adsorption-gcmc-and-generative-metrics">Chapter 6 · Judging the output: adsorption, GCMC and generative metrics</h1>
+<blockquote>
+<p>中文版: <a href="../zh/06-evaluation-adsorption.html">../zh/06-evaluation-adsorption.md</a> · Index: <a href="../README.html">../README.md</a></p>
+</blockquote>
+<p><strong>Goals</strong></p>
+<ol type="1">
+<li>Know what “H₂ uptake at 77 K and 5 bar, in g/L” means physically and how it is computed (GCMC).</li>
+<li>Define validity, hit rate, uniqueness and novelty precisely, and spot the traps in each.</li>
+<li>Read the paper’s Fig. 5 (Earth Mover’s Distance vs. feature importance) as a statement about what the diffusion model learned.</li>
+</ol>
+<p>The paper’s results are summarised figure by figure in the main README (section 7 / 第 6 节). This chapter supplies the background needed to judge them.</p>
+<hr />
+<h2 id="61-adsorption-in-one-page">6.1 Adsorption in one page</h2>
+<p>Gas molecules near a solid surface feel an attractive potential (van der Waals dispersion, plus electrostatics for polar gases). At equilibrium more molecules sit in the pores than in the same volume of bulk gas; the excess is <strong>adsorption</strong>. For H₂ the interaction is weak (a few kJ mol⁻¹), so useful amounts adsorb only at cryogenic temperature (77 K, liquid nitrogen) and moderate pressure. <em>Volumetric</em> uptake (g of H₂ per L of crystal) is what matters for a tank, which is why density (Chapter 2) converts between per-gram and per-litre numbers.</p>
+<p>Simple isotherm models (Langmuir: monolayer, independent sites) give intuition: uptake rises with pressure and saturates when sites fill. MOFs with high void fraction and surface area per volume have more “sites”, which is why <code>vf</code> and <code>sa</code> dominate the H₂ feature importances (Chapter 5).</p>
+<blockquote>
+<p>📖 <strong>Textbook link.</strong> Atkins &amp; de Paula, <em>Physical Chemistry</em>, the chapter on processes at solid surfaces (adsorption isotherms; chapter number depends on the edition). Rouquerol <em>et al.</em>, <em>Adsorption by Powders and Porous Solids</em> (2nd ed., 2014), introductory chapters on physisorption. Ruthven, <em>Principles of Adsorption and Adsorption Processes</em> (Wiley, 1984).</p>
+</blockquote>
+<h2 id="62-gcmc-how-the-labels-were-made">6.2 GCMC: how the labels were made</h2>
+<p>The 18,463 H₂ labels come from <strong>grand-canonical Monte Carlo</strong> (GCMC, RASPA). In the grand-canonical ensemble the volume <code>V</code>, temperature <code>T</code> and chemical potential <code>μ</code> (set by the gas pressure through an equation of state) are fixed; the number of adsorbed molecules fluctuates. A simulation repeatedly proposes to</p>
+<ul>
+<li>move or rotate a molecule (accepted with the Metropolis rule),</li>
+<li>insert a molecule at a random position,</li>
+<li>delete a random molecule,</li>
+</ul>
+<p>with acceptance probabilities chosen so that configurations are visited with the grand-canonical weight <code>∝ exp(β μ N − β U) / (Λ^{3N} N!) · V^N</code>. The average <code>⟨N⟩</code> is the uptake. The paper also uses GCMC to verify generated structures (e.g. a 25 g/L target giving 25.03 g/L in Fig. 2b).</p>
+<blockquote>
+<p>📖 <strong>Textbook link.</strong> Frenkel &amp; Smit, <em>Understanding Molecular Simulation</em> (2nd ed., Academic Press, 2002), <strong>Ch. 3</strong> (Monte Carlo, Metropolis) and <strong>Ch. 5 “Monte Carlo Simulations in Various Ensembles”</strong> (§5.6 grand-canonical ensemble). Metropolis sampling in ML texts: Bishop, <em>PRML</em>, <strong>Ch. 11 “Sampling Methods”</strong>.</p>
+</blockquote>
+<h2 id="63-metrics-precisely">6.3 Metrics, precisely</h2>
+<p>Let <code>G</code> be the set of generated MOFs for a target <code>y*</code>, and <code>σ</code> the training standard deviation of the property.</p>
+<div class="table-scroll"><table>
+<colgroup>
+<col style="width: 33%" />
+<col style="width: 33%" />
+<col style="width: 33%" />
+</colgroup>
+<thead>
+<tr>
+<th>Metric</th>
+<th>Definition</th>
+<th>Trap</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Validity</strong></td>
+<td>fraction of <code>G</code> that passes the grammar (<code>is_valid</code>) and, for built CIFs, the geometry/chemistry checks (in this repository the builder’s atom-count, metal and 4.5 Å cell-length filters; the paper also applies MOFChecker and MOSAEC)</td>
+<td>grammar validity ≠ synthesisability; always say which checks were applied</td>
+</tr>
+<tr>
+<td><strong>Hit rate (ε = 1σ)</strong></td>
+<td>fraction of valid MOFs with <code>\|y(m) − y*\| ≤ σ</code></td>
+<td><code>y(m)</code> from a surrogate (RF, PMTransformer) is cheaper but noisier than GCMC; with σ = 7.49 g/L the window for H₂ is 15 g/L wide</td>
+</tr>
+<tr>
+<td><strong>Uniqueness</strong></td>
+<td>distinct names / valid names</td>
+<td>beam search with the same descriptor can return duplicates</td>
+</tr>
+<tr>
+<td><strong>Novelty</strong></td>
+<td>fraction not in the training set; for building blocks, SELFIES linkers not in the PORMAKE library</td>
+<td>novel ≠ good; check synthetic accessibility (the paper reports SCScore &lt; 4)</td>
+</tr>
+</tbody>
+</table></div>
+<p><code>egmof-rs generate</code> reports, per run: grammar-valid beams, samples passing “valid &amp; WMSE &lt; target”, the RF-predicted hit rate (window = ±<code>target_std</code> by default, <code>--hit-window</code> to change it), and how many passing samples contain a novel linker.</p>
+<h2 id="64-earth-movers-distance-and-fig-5">6.4 Earth Mover’s Distance and Fig. 5</h2>
+<p>To ask <em>which descriptors the diffusion model actually moves</em> when the target changes, the paper compares the distribution of each descriptor in the training data with its distribution in generated samples, using the <strong>Earth Mover’s (Wasserstein-1) distance</strong>. In 1-D it has a closed form, the area between the two cumulative distribution functions:</p>
+<pre><code>W1(P, Q) = ∫ | F_P(x) − F_Q(x) | dx</code></pre>
+<p>Fig. 5 plots EMD against RF feature importance. For H₂, <code>vf</code> and <code>sa</code> have both high importance and high EMD (the model moves what matters), while <code>mc-chi-0-all</code> barely moves. For band gaps the picture flips to metal-centre RACs. This is a nice sanity check that conditioning works <em>for the right reasons</em>.</p>
+<pre class="python"><code># 1-D EMD in three lines (equal-size samples): sort both and average the gaps.
+import numpy as np
+def emd_1d(a, b): return np.mean(np.abs(np.sort(a) - np.sort(b)))</code></pre>
+<blockquote>
+<p>📖 <strong>Textbook link.</strong> Peyré &amp; Cuturi, <em>Computational Optimal Transport</em> (Now Publishers, 2019), the chapters introducing the Wasserstein distance and its 1-D closed form.</p>
+</blockquote>
+<h2 id="exercises">Exercises</h2>
+<ol type="1">
+<li>With <code>target_mean = 15.87</code> and <code>σ = 7.49</code> g/L, what is the hit window for a 30 g/L target? What fraction of a normal training distribution already lies in it?</li>
+<li>Why can hit rate <em>increase</em> when validity decreases? Give a concrete mechanism in EGMOF.</li>
+<li>Prove the <code>emd_1d</code> shortcut for two samples of equal size <code>n</code> (hint: the optimal transport plan between sorted 1-D samples is the identity matching).</li>
+</ol>
+<details>
+<summary>
+Hints
+</summary>
+<ol type="1">
+<li>[22.51, 37.49] g/L; <code>P(z ∈ [0.89, 2.89]) ≈ 0.185</code> for a normal distribution, so a random training MOF hits ~19 % of the time. A hit rate must beat that baseline to mean anything.</li>
+<li>Stricter filtering (lower <code>wmse_target</code>) removes more samples but keeps those whose descriptors match the request, which are more likely to hit.</li>
+</ol>
+</details>
+</main></body></html>

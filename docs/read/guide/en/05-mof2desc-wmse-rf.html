@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Chapter 5 · MOF2Desc, WMSE and the random forest: choosing among beams · EGMOF</title><link rel="stylesheet" href="../../../reading.css"></head>
+<body><header><nav aria-label="Navigation"><a href="../../../index.html">EGMOF · Site home</a>
+<a href="../README.html">Chapter index</a><a href="https://github.com/FelixJiashengFu/EGMOF/blob/main/docs/guide/en/05-mof2desc-wmse-rf.md">Markdown source</a></nav></header>
+<main><h1 id="chapter-5--mof2desc-wmse-and-the-random-forest-choosing-among-beams">Chapter 5 · MOF2Desc, WMSE and the random forest: choosing among beams</h1>
+<blockquote>
+<p>中文版: <a href="../zh/05-mof2desc-wmse-rf.html">../zh/05-mof2desc-wmse-rf.md</a> · Index: <a href="../README.html">../README.md</a></p>
+</blockquote>
+<p><strong>Goals</strong></p>
+<ol type="1">
+<li>Explain why a generator benefits from an <em>inverse</em> model that checks its work.</li>
+<li>Derive the weighted MSE used for selection and say where the weights come from.</li>
+<li>Know what the random-forest <code>pred_value</code> is (an estimate, not a measurement) and its caveats.</li>
+</ol>
+<hr />
+<h2 id="51-the-problem-many-recipes-one-descriptor">5.1 The problem: many recipes, one descriptor</h2>
+<p>Desc2MOF returns <code>k = 5</code> beams per requested descriptor. Several can be grammatically valid but describe different MOFs, because the map MOF → descriptor is many-to-one (Chapter 2). Which beam should we keep?</p>
+<p>EGMOF’s answer: <em>re-encode each beam back into descriptor space and keep the one that lands closest to what was asked for.</em> That needs a model going the other way, MOF tokens → descriptors: <strong>MOF2Desc</strong>.</p>
+<h2 id="52-mof2desc-in-one-table">5.2 MOF2Desc in one table</h2>
+<div class="table-scroll"><table>
+<colgroup>
+<col style="width: 33%" />
+<col style="width: 33%" />
+<col style="width: 33%" />
+</colgroup>
+<thead>
+<tr>
+<th>Part</th>
+<th>What it does</th>
+<th>Code</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>input cleaning</td>
+<td>drop <code>[PAD] [SOS] [EOS]</code>, right-pad, attention mask</td>
+<td><code>Desc2MOFOutputDataset</code> (Python), <code>run_mof2desc</code> (Rust)</td>
+</tr>
+<tr>
+<td>embedding</td>
+<td>token + learned position embeddings, a learnable <code>[CLS]</code> vector in front</td>
+<td><code>MOFEncoder</code></td>
+</tr>
+<tr>
+<td>encoder</td>
+<td>3 pre-norm Transformer layers (GELU, FF 512)</td>
+<td><code>MOFEncoder.encoder</code></td>
+</tr>
+<tr>
+<td>pooling</td>
+<td>take the <code>[CLS]</code> output, add a residual MLP</td>
+<td><code>pooled + mlp(pooled)</code></td>
+</tr>
+<tr>
+<td>head</td>
+<td><code>Linear(256, 183)</code> → predicted <em>scaled</em> descriptor</td>
+<td><code>regressor</code></td>
+</tr>
+</tbody>
+</table></div>
+<p>It is a regression Transformer trained with MSE on the same ~500k PORMAKE MOFs as Desc2MOF. Using <code>[CLS]</code> pooling is the BERT recipe: one vector summarises the whole sequence.</p>
+<blockquote>
+<p>📖 <strong>Textbook link.</strong> Encoder-only Transformers and <code>[CLS]</code> pooling: Prince, <em>Understanding Deep Learning</em>, <strong>Ch. 12</strong> (BERT-style encoders); Bishop &amp; Bishop, <strong>Ch. 12</strong>. Using a learned inverse model as a verifier is a form of <em>cycle consistency</em>; the same idea appears as reconstruction error in autoencoders (Prince <strong>Ch. 17</strong>, Bishop &amp; Bishop <strong>Ch. 19</strong>).</p>
+</blockquote>
+<h2 id="53-weighted-mse">5.3 Weighted MSE</h2>
+<p>For a target descriptor <code>x</code> and a beam’s re-encoded descriptor <code>x̂</code> (both in the scaled desc2mof space):</p>
+<pre><code>WMSE(x, x̂) = Σ_d w_d (x̂_d − x_d)² / Σ_d w_d</code></pre>
+<p>The weights <code>w_d</code> are the <strong>feature importances of a random forest</strong> trained to predict the target property from descriptors. So the distance cares most about the descriptors that matter for <em>this</em> property. For the H₂ task (<code>config/h2uptake/18463.yaml</code>) the void fraction <code>vf</code> alone carries <strong>0.80</strong> of the total weight and the surface area per volume <code>sa</code> another <strong>0.08</strong>; the 27 constant RAC columns (Chapter 2) get exactly 0, and so does <code>lc-I-0-all</code>, which is constant in this task’s training set (28 zeros in all). In practice WMSE for H₂ is “does the beam have the requested porosity”. Dividing by <code>Σ w_d</code> makes the number comparable across tasks; the default acceptance threshold is <code>wmse &lt; 0.5</code> (in units of squared standard deviations).</p>
+<p><strong>Selection rule</strong> (<code>run_mof2desc_and_select</code> in <code>generate.py</code>, <code>select_beam</code> in <code>egmof-rs/src/wmse.rs</code>):</p>
+<ol type="1">
+<li>among <em>valid</em> beams, take the one with minimum WMSE;</li>
+<li>if no beam is valid, report beam 0 (Python: <code>argmin</code> over an all-<code>inf</code> row returns 0) but mark the sample as failed;</li>
+<li>a sample <em>passes</em> iff some beam is valid <strong>and</strong> the chosen WMSE <code>&lt; wmse_target</code>.</li>
+</ol>
+<p>The Python tests in <code>tests/test_selection.py</code> check all three rules with a stub MOF2Desc, including a valid beam whose WMSE is exactly the target (it fails: the comparison is strict). In Rust, <code>selection_prefers_lowest_wmse_among_valid</code> checks rules 1–2 including numpy’s tie-breaking (first index wins), and <code>pass_rule_needs_a_valid_beam_and_wmse_strictly_below_target</code> checks rule 3.</p>
+<h2 id="54-the-random-forest-where-pred_value-comes-from">5.4 The random forest: where <code>pred_value</code> comes from</h2>
+<p>A random forest (Breiman, <em>Mach. Learn.</em> <strong>45</strong>, 5 (2001)) averages many decision trees, each grown on a bootstrap sample with a random subset of features considered at each split. EGMOF uses it twice:</p>
+<ul>
+<li><strong>weights</strong>: <code>feature_importances_</code> (mean decrease in impurity) become <code>w_d</code> above;</li>
+<li><strong>prediction</strong>: the chosen beam’s re-encoded descriptor is decoded to physical units, re-scaled with the RF’s own scaler, and fed to the forest → <code>pred_value</code>.</li>
+</ul>
+<p>Be precise about what <code>pred_value</code> is: a surrogate model’s estimate of the property of a <em>descriptor predicted from a generated recipe</em>. Errors compound (MOF2Desc error + RF error). The paper validates hits with GCMC simulations on built structures (Chapter 6); <code>pred_value</code> is a fast screen, not a result. Impurity-based importances are also known to favour continuous, high-variance features (Strobl <em>et al.</em>, <em>BMC Bioinformatics</em> <strong>8</strong>, 25 (2007)); permutation importance would be a more careful choice.</p>
+<blockquote>
+<p>📖 <strong>Textbook link.</strong> Hastie, Tibshirani &amp; Friedman, <em>The Elements of Statistical Learning</em> (2nd ed., 2009), <strong>§9.2 “Tree-Based Methods”</strong> and <strong>Ch. 15 “Random Forests”</strong> (incl. §15.3.2 variable importance). James <em>et al.</em>, <em>An Introduction to Statistical Learning</em> (2nd ed., 2021), <strong>Ch. 8 “Tree-Based Methods”</strong>.</p>
+</blockquote>
+<h2 id="55-precision-about-scaling-a-real-parity-bug">5.5 Precision about scaling (a real parity bug)</h2>
+<p>The chain of scalers in Stage C is easy to get wrong:</p>
+<pre><code>MOF2Desc output (desc2mof-scaled)
+   │  desc2mof Scaler.decode:  x · std + mean            (no eps!)
+   ▼
+physical descriptor
+   │  RF Scaler.encode:        (x − mean_rf) / (std_rf + 1e-6)
+   ▼
+RF input ──RF──▶ scaled property ── decode_target: y · target_std + target_mean ──▶ pred_value</code></pre>
+<p><code>egmof-rs/src/metadata.rs</code> now documents each arrow with the Python function it mirrors; the original Rust port used <code>/ std</code> (with <code>std ≈ 0 → 1</code>) in the encode steps.</p>
+<h2 id="exercises">Exercises</h2>
+<ol type="1">
+<li>Two beams have WMSE 0.12 (invalid) and 0.31 (valid). Which is chosen, and does the sample pass with <code>wmse_target = 0.5</code>? With <code>0.3</code>?</li>
+<li>Why compute WMSE in the <em>scaled</em> space rather than in physical units?</li>
+<li>Suggest a cheap way to estimate how much of <code>pred_value</code>’s error comes from MOF2Desc rather than from the RF. (Hint: take training MOFs with known descriptors.)</li>
+</ol>
+<details>
+<summary>
+Answers
+</summary>
+<ol type="1">
+<li>The valid one (0.31). Passes at 0.5, fails at 0.3.</li>
+<li>Physical units differ by orders of magnitude (<code>cv</code> vs <code>vf</code>); unscaled MSE would be dominated by the largest-unit features regardless of the weights.</li>
+<li>Compare RF(true descriptor) with RF(MOF2Desc(tokens of the same MOF)) on held-out MOFs.</li>
+</ol>
+</details>
+</main></body></html>

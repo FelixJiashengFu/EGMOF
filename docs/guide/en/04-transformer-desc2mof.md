@@ -22,7 +22,7 @@
 
 Treating each descriptor as a "word" lets cross-attention learn which descriptors matter for which token: e.g. pore-size descriptors for the topology, metal-centred RACs for the node.
 
-**Training (teacher forcing).** The decoder input is the true sequence shifted right (`[SOS] + seq`), the label is `seq + [EOS]` (`CSVDataset.make_target_data`). A causal mask (`torch.triu(..., diagonal=1)`) stops position `t` from peeking at `t+1…`. The loss is cross-entropy ignoring `[PAD]` (`Desc2MOF.training_step`). The README notes that the paper's extra "combination loss" is configured but not implemented in this code.
+**Training (teacher forcing).** The decoder input is the true sequence shifted right (`[SOS] + seq`), the label is `seq + [EOS]` (`CSVDataset.make_target_data`). A causal mask (`torch.triu(..., diagonal=1)`) stops position `t` from peeking at `t+1…`. Cross-entropy averages over non-PAD targets. The preset sets `alpha: 0.1` and adds a structural combination loss. The reference topology, token role and expected connectivity determine the allowed vocabulary. The code sums incompatible probability mass over positions, averages over samples, and scales it by `alpha`. [Training loop](../../../src/egmof/desc2mof/model.py#L338-L382) · [Worked example](../model-derivations_en.md)
 
 > 📖 **Textbook link.** Prince, *Understanding Deep Learning*, **Ch. 12 "Transformers"** (self- and cross-attention, encoder–decoder, masking). Bishop & Bishop, *Deep Learning*, **Ch. 12 "Transformers"**. Zhang, Lipton, Li & Smola, *Dive into Deep Learning* (CUP, 2023; numbering as in the print edition, online at en-v2.d2l.ai), **Ch. 10** (encoder–decoder, seq2seq, §10.8 beam search) and **Ch. 11 "Attention Mechanisms and Transformers"**. Jurafsky & Martin, *Speech and Language Processing* (3rd ed. draft), the chapter on machine translation and encoder–decoder models (chapter numbers change between drafts). Original: Vaswani *et al.*, NeurIPS 2017.
 
@@ -37,7 +37,7 @@ EGMOF's SELFIES alphabet has 30 symbols (`selfies.txt`), including `[Lr]` for co
 
 ## 4.3 Beam search, by hand
 
-At inference the decoder generates left to right. Greedy decoding keeps the single best token each step; **beam search** keeps the `k` best partial sequences ranked by total log-probability. EGMOF uses `k = topk = 5` and later lets MOF2Desc choose among the 5 finished beams (Chapter 5).
+At inference the decoder generates left to right. Greedy decoding keeps the single best token each step; **beam search** keeps the `k` best partial sequences ranked by total log-probability. The default width is five. With weights available, the validator ranks valid beams by WMSE. Without weights, Python retains beam 0 if any beam in the group is valid, even when beam 0 fails the grammar check. [Selection](../../../src/egmof/generate.py#L149-L185)
 
 **Toy example**, vocabulary {A, B, EOS}, `k = 2`. Log-probabilities given by the model (each row is a distribution: its probabilities sum to 1 up to rounding):
 
@@ -58,7 +58,7 @@ Final ranking with raw scores: `A·EOS` (−1.1) > `A·B·EOS` (−1.6).
 
 **What EGMOF actually uses.** `Decoder.generate_beam` *supports* the GNMT penalty (`use_gnmt_length_penalty=True`), but `run_desc2mof` calls it with the default **`False`**, `temperature = 1`, and `max_token_len = 512`. The first version of `egmof-rs` hard-coded α = 0.6 and defaulted to a maximum of 64 tokens (`--max-len 64`); this guide's companion PR restored Python's defaults (`--length-penalty 0`, `--max-len 512`) and proves equality with a token-for-token test (Chapter 7).
 
-**Temperature.** The search ranks by `log_softmax(logits / T)`. `T > 1` flattens the distribution (more diverse beams), `T < 1` sharpens it. With beam search (unlike sampling) `T` only changes how scores add up across steps, so its effect is milder than you might expect.
+**Temperature.** The search ranks by `log_softmax(logits / T)`. `T > 1` flattens the next-token distribution, `T < 1` sharpens it. With beam search (unlike sampling) `T` only changes how scores add up across steps, so its effect is milder than you might expect.
 
 > 📖 **Textbook link.** Beam search and length normalisation: *Dive into Deep Learning* (CUP 2023), **§10.8 "Beam Search"** (§9.8 in the Chinese edition); Jurafsky & Martin, the machine-translation chapter (beam search, length normalisation). GNMT: Wu *et al.*, arXiv:1609.08144 (2016), §7.
 

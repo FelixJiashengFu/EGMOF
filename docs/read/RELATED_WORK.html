@@ -1,0 +1,706 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>EGMOF 相关工作与生态 · EGMOF</title><link rel="stylesheet" href="../reading.css"></head>
+<body><header><nav aria-label="导航"><a href="../index.html">EGMOF · 网站首页</a>
+<a href="guide/README.html">章节目录</a><a href="https://github.com/FelixJiashengFu/EGMOF/blob/main/docs/RELATED_WORK.md">Markdown 原文</a></nav></header>
+<main><h1 id="egmof-相关工作与生态">EGMOF 相关工作与生态</h1>
+<blockquote>
+<p>本文档把 EGMOF 放进 MOF 生成与逆向设计的全景：相关方法、指标口径、数据库、评测工具、工具链和评价背景，每条都给出出处。核查日期 2026-12-06。</p>
+<p>主 README 讲“EGMOF 是什么、怎么用”，<a href="guide/README.html">学习指南</a> 讲“为什么”，本文档讲“它和谁比、数据从哪来、数字怎么读”。English: <a href="RELATED_WORK_en.html">RELATED_WORK_en.md</a></p>
+</blockquote>
+<h2 id="1-论文数据与版本">1. 论文、数据与版本</h2>
+<div class="table-scroll"><table>
+<colgroup>
+<col style="width: 50%" />
+<col style="width: 50%" />
+</colgroup>
+<thead>
+<tr>
+<th>项目</th>
+<th>内容</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>正式版</td>
+<td>Han, S., Kang, Y., Bae, T. <em>et al.</em> EGMOF: efficient generation of metal-organic frameworks using a hybrid diffusion-transformer architecture. <em>Nat. Commun.</em> (2026). <a href="https://doi.org/10.1038/s41467-026-79640-0">10.1038/s41467-026-79640-0</a>。收稿 2026-06-23，接收 2026-10-23，发表 2026-11-28；开放获取，<a href="https://creativecommons.org/licenses/by-nc-nd/4.0/">CC BY-NC-ND 4.0</a></td>
+</tr>
+<tr>
+<td>预印本</td>
+<td><a href="https://arxiv.org/abs/2511.03122">arXiv:2511.03122</a>（v1 2025-11-05，v2 2026-04-10，v3 2026-04-19），许可相同</td>
+</tr>
+<tr>
+<td>数据与权重</td>
+<td><a href="https://zenodo.org/records/19362907">Zenodo 19362907</a>：各模块的训练数据与检查点、生成 MOF 的名称与性质</td>
+</tr>
+<tr>
+<td>上游代码</td>
+<td><a href="https://github.com/Yeonghun1675/EGMOF">Yeonghun1675/EGMOF</a>（MIT）</td>
+</tr>
+</tbody>
+</table></div>
+<p>两个版本的摘要数字略有差别：arXiv v3 写“94% 有效率、91% 命中率”，正式版写“94% 结构有效率、90% 命中率”，并删去了“较已有方法提升 39%/29%”一句。正文（arXiv v3 第 10 页）的原话是 EGMOF 平均有效率 94%、命中率 91%，“compared with the best previous models, 39% validity and 29% hit rate for the genetic algorithm”。这句话有歧义：按图 3 的曲线读数，遗传算法（GA）的有效率约 63–71%、命中率约 51–84%，五个数据规模的平均约 67% 和 70%，于是 94/67 ≈ +39%、91/70 ≈ +29%。也就是说，39% 和 29% 更像是相对 GA 的相对提升，而不是百分点。这是我按图读数做的推算，论文没有给出算式。</p>
+<h2 id="2-相关工作mof-的生成与逆向设计">2. 相关工作：MOF 的生成与逆向设计</h2>
+<div class="table-scroll"><table>
+<colgroup>
+<col style="width: 12%" />
+<col style="width: 12%" />
+<col style="width: 12%" />
+<col style="width: 12%" />
+<col style="width: 12%" />
+<col style="width: 12%" />
+<col style="width: 12%" />
+<col style="width: 12%" />
+</colgroup>
+<thead>
+<tr>
+<th>方法</th>
+<th>生成对象</th>
+<th>出处</th>
+<th>思路</th>
+<th>条件化</th>
+<th>训练数据</th>
+<th>可对照指标（各自定义）</th>
+<th>代码</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>MOFid / MOFkey</td>
+<td>字符串标识（非生成器）</td>
+<td>Bucior <em>et al.</em> 2019, <em>Cryst. Growth Des.</em> 19, 6682, <a href="https://doi.org/10.1021/acs.cgd.9b01050">10.1021/acs.cgd.9b01050</a></td>
+<td>把 MOF 拆成节点 SMILES、连接体与拓扑</td>
+<td>—</td>
+<td>—</td>
+<td>—</td>
+<td><a href="https://github.com/snurr-group/mofid">snurr-group/mofid</a></td>
+</tr>
+<tr>
+<td>hMOF</td>
+<td>枚举库</td>
+<td>Wilmer <em>et al.</em> 2012, <em>Nat. Chem.</em> 4, 83, <a href="https://doi.org/10.1038/nchem.1192">10.1038/nchem.1192</a></td>
+<td>构筑块在拓扑上枚举</td>
+<td>—</td>
+<td>137,953（MOFX-DB）</td>
+<td>—</td>
+<td>—</td>
+</tr>
+<tr>
+<td>ToBaCCo</td>
+<td>模板枚举</td>
+<td>Colón, Gómez-Gualdrón &amp; Snurr 2017, <em>Cryst. Growth Des.</em> 17, 5801, <a href="https://doi.org/10.1021/acs.cgd.7b00848">10.1021/acs.cgd.7b00848</a></td>
+<td>拓扑模板加构筑块自动组装</td>
+<td>固定拓扑</td>
+<td>13,512</td>
+<td>—</td>
+<td><a href="https://github.com/tobacco-mofs/tobacco_3.0">tobacco_3.0</a></td>
+</tr>
+<tr>
+<td>SmVAE</td>
+<td>构筑块级字符串</td>
+<td>Yao <em>et al.</em> 2021, <em>Nat. Mach. Intell.</em> 3, 76</td>
+<td>超分子 VAE，节点、边、拓扑两段编解码</td>
+<td>潜空间加性质预测器（CO₂）</td>
+<td>RFcode 库（规模未核实）</td>
+<td>61.5% 化学有效（相容性检查）</td>
+<td>—</td>
+</tr>
+<tr>
+<td>ChatMOF</td>
+<td>MOFid 字符串</td>
+<td>Kang &amp; Kim 2024, <em>Nat. Commun.</em> 15, 4705, <a href="https://doi.org/10.1038/s41467-024-48998-4">10.1038/s41467-024-48998-4</a></td>
+<td>LLM 智能体加工具箱与评估器</td>
+<td>自然语言</td>
+<td>CoRE MOF、QMOF</td>
+<td>87.5% 任务准确率（LLM 评判）</td>
+<td><a href="https://github.com/yeonghun1675/chatmof">yeonghun1675/chatmof</a></td>
+</tr>
+<tr>
+<td>MOFDiff</td>
+<td>粗粒度 3D 图</td>
+<td>Fu, Xie, Rosen, Jaakkola &amp; Smith, ICLR 2024, <a href="https://arxiv.org/abs/2310.10732">arXiv:2310.10732</a></td>
+<td>构筑块坐标与身份的 SE(3) 等变扩散</td>
+<td>潜空间梯度优化（CO₂ 工作容量）</td>
+<td>BW-DB ~325,000</td>
+<td>约 30% 新颖且化学有效（综述口径）</td>
+<td><a href="https://github.com/microsoft/MOFDiff">microsoft/MOFDiff</a></td>
+</tr>
+<tr>
+<td>MOFFlow / MOFFlow-2</td>
+<td>结构预测 / 构筑块加 3D 框架</td>
+<td>Kim <em>et al.</em>, NeurIPS 2024, <a href="https://arxiv.org/abs/2410.17270">arXiv:2410.17270</a>；NeurIPS 2025, <a href="https://arxiv.org/abs/2505.17914">arXiv:2505.17914</a></td>
+<td>黎曼流匹配（刚体 SE(3) 与晶格）；二代加自回归 SMILES</td>
+<td>给定构筑块 / 无条件</td>
+<td>—</td>
+<td>匹配率、RMSD（非有效率）</td>
+<td><a href="https://github.com/nayoung10/MOFFlow">nayoung10/MOFFlow</a></td>
+</tr>
+<tr>
+<td>MOFFUSION</td>
+<td>全原子（经 SDF 解码）</td>
+<td>Park, Lee &amp; Kim, <em>Nat. Commun.</em> 16, 34 (2025), <a href="https://doi.org/10.1038/s41467-024-55390-9">10.1038/s41467-024-55390-9</a></td>
+<td>VQ-VAE 加 3D U-Net 的体素潜扩散</td>
+<td>无分类器引导：数值、类别、文本</td>
+<td>“数千”</td>
+<td>81.7% 结构有效率（自有定义）</td>
+<td><a href="https://github.com/parkjunkil/MOFFUSION">parkjunkil/MOFFUSION</a></td>
+</tr>
+<tr>
+<td>GHP-MOFassemble</td>
+<td>连接体到 MOF</td>
+<td>Park <em>et al.</em> 2024, <em>Commun. Chem.</em>, <a href="https://doi.org/10.1038/s42004-023-01090-2">10.1038/s42004-023-01090-2</a></td>
+<td>DiffLinker 微调加规则组装</td>
+<td>高性能 MOF 的片段；按 CO₂ 筛选</td>
+<td>540 片段 → 12,305 连接体 → ~120,000 MOF</td>
+<td>无可比有效率</td>
+<td>—</td>
+</tr>
+<tr>
+<td>DiffLinker</td>
+<td>连接体</td>
+<td>Igashov <em>et al.</em> 2024, <em>Nat. Mach. Intell.</em> 6, 417, <a href="https://doi.org/10.1038/s42256-024-00815-9">10.1038/s42256-024-00815-9</a></td>
+<td>E(3) 等变条件扩散</td>
+<td>输入片段点云</td>
+<td>—</td>
+<td>—</td>
+<td><a href="https://github.com/igashov/DiffLinker">igashov/DiffLinker</a></td>
+</tr>
+<tr>
+<td>BBA MOF Diffusion</td>
+<td>全原子构筑块加拓扑</td>
+<td>Duan, Nandy <em>et al.</em> 2025, <a href="https://arxiv.org/abs/2505.08531">arXiv:2505.08531</a></td>
+<td>面向对象的 SE(3) 等变扩散</td>
+<td>内置拓扑条件</td>
+<td>CoRE MOF</td>
+<td>几何有效率与新颖性高（摘要未给百分比）</td>
+<td>—</td>
+</tr>
+<tr>
+<td>MOFGen</td>
+<td>组成到结构</td>
+<td>Inizan <em>et al.</em> 2025, <a href="https://arxiv.org/abs/2504.14110">arXiv:2504.14110</a>；<em>Nat. Comput. Sci.</em> 2026, <a href="https://doi.org/10.1038/s43588-026-01058-x">10.1038/s43588-026-01058-x</a></td>
+<td>多智能体：LLM 提组成，扩散建结构，量子化学筛选</td>
+<td>组成加可合成性规则</td>
+<td>全部实验 MOF 与计算库</td>
+<td>合成出 5 个 MOF</td>
+<td><a href="https://github.com/tjaffrel/mofgen">tjaffrel/mofgen</a></td>
+</tr>
+<tr>
+<td>MOFA</td>
+<td>连接体加流程</td>
+<td>Yan <em>et al.</em> 2025, <a href="https://arxiv.org/abs/2501.10651">arXiv:2501.10651</a></td>
+<td>MOFLinker、自动组装、高通量筛选与在线重训</td>
+<td>CO₂ 吸附奖励</td>
+<td>hMOF（137,652）</td>
+<td>前 10% 的 CO₂ 吸附量</td>
+<td>—</td>
+</tr>
+<tr>
+<td>MOFGPT</td>
+<td>MOFid 字符串</td>
+<td>Badrinarayanan <em>et al.</em> 2025, <em>J. Chem. Inf. Model.</em> 65, 9049, <a href="https://doi.org/10.1021/acs.jcim.5c01625">10.1021/acs.jcim.5c01625</a></td>
+<td>GPT 式语言模型加强化学习</td>
+<td>性质奖励</td>
+<td>hMOF 与 CoRE 派生</td>
+<td>未核实</td>
+<td><a href="https://github.com/srivathsanb14/MOFGPT">srivathsanb14/MOFGPT</a></td>
+</tr>
+<tr>
+<td>Mofasa</td>
+<td>全原子</td>
+<td>Šimkus <em>et al.</em> 2025-12, <a href="https://arxiv.org/abs/2512.01756">arXiv:2512.01756</a></td>
+<td>全原子潜扩散（坐标、原子类型、晶格）</td>
+<td>无条件</td>
+<td>QMOF</td>
+<td>52.9% 有效率（QMOF，MOFChecker）</td>
+<td>—</td>
+</tr>
+<tr>
+<td>AtomMOF</td>
+<td>全原子（含吸附质）</td>
+<td>Kim <em>et al.</em> 2026, <a href="https://arxiv.org/abs/2602.07351">arXiv:2602.07351</a></td>
+<td>全原子扩散 Transformer</td>
+<td>构筑块图加吸附质</td>
+<td>BW-DB</td>
+<td>匹配率 +35%、RMSD −32.6%</td>
+<td><a href="https://github.com/nayoung10/AtomMOF">nayoung10/AtomMOF</a></td>
+</tr>
+<tr>
+<td>PRO-MOF</td>
+<td>粗粒度加 3D</td>
+<td>Liu, Fei &amp; Huang, ICLR 2026</td>
+<td>分层强化学习：高层选构筑块，低层用流匹配组装</td>
+<td>CO₂ 工作容量、孔径</td>
+<td>—</td>
+<td>成功率（对照扩散与 GA）</td>
+<td>—</td>
+</tr>
+<tr>
+<td>LEGO-MOF</td>
+<td>连接体潜空间加框架</td>
+<td><a href="https://arxiv.org/abs/2604.13520">arXiv:2604.13520</a></td>
+<td>SE(3) 等变 LinkerVAE 加潜扩散与刚体组装</td>
+<td>目标驱动的潜空间操作</td>
+<td>—</td>
+<td>连接体有效性指标</td>
+<td>—</td>
+</tr>
+<tr>
+<td>LEMO Agent</td>
+<td>MOFid 字符串</td>
+<td>Hu <em>et al.</em> 2026-07, <a href="https://arxiv.org/abs/2607.10559">arXiv:2607.10559</a></td>
+<td>LLM 智能体：生成、校验、评估、记忆</td>
+<td>CH₄/N₂、CO₂/N₂ 分离</td>
+<td>CoRE、QMOF</td>
+<td>高性能候选的富集度</td>
+<td>—</td>
+</tr>
+<tr>
+<td>GLASS</td>
+<td>全原子</td>
+<td><a href="https://arxiv.org/abs/2609.37158">arXiv:2609.37158</a></td>
+<td>置换不变的全局潜变量加槽位解码与流匹配</td>
+<td>无条件</td>
+<td>QMOF150</td>
+<td>接近训练数据的原始结构有效率</td>
+<td>—</td>
+</tr>
+<tr>
+<td>AnchorPose</td>
+<td>介观位姿</td>
+<td><a href="https://arxiv.org/abs/2610.05843">arXiv:2610.05843</a></td>
+<td>贝叶斯流网络</td>
+<td>结构预测条件</td>
+<td>AtomMOF 基准（199,406 训练）</td>
+<td>匹配率</td>
+<td>—</td>
+</tr>
+<tr>
+<td>CoFi-MOF</td>
+<td>SDF 潜空间加框架</td>
+<td><a href="https://arxiv.org/abs/2611.35743">arXiv:2611.35743</a></td>
+<td>孔径条件的周期性 U-DiT 加拓扑实现与连接体编辑</td>
+<td>孔径</td>
+<td>混合语料</td>
+<td>未核实</td>
+<td>—</td>
+</tr>
+<tr>
+<td>MOFreinforce</td>
+<td>SELFIES 连接体加拓扑</td>
+<td>Kang 组 2023</td>
+<td>强化学习加 PORMAKE 组装</td>
+<td>CO₂ 吸附热、选择性</td>
+<td>~650,000 PORMAKE MOF</td>
+<td>预测器给出的成功率</td>
+<td><a href="https://github.com/hspark1212/MOFreinforce">hspark1212/MOFreinforce</a></td>
+</tr>
+<tr>
+<td>SymmCD（非 MOF 专用）</td>
+<td>无机晶体</td>
+<td>Levy <em>et al.</em>, ICLR 2025, <a href="https://arxiv.org/abs/2502.03638">arXiv:2502.03638</a></td>
+<td>保持对称性的晶体扩散</td>
+<td>无条件</td>
+<td>MP-20</td>
+<td>晶体有效率</td>
+<td><a href="https://github.com/sibasmarak/SymmCD">sibasmarak/SymmCD</a></td>
+</tr>
+<tr>
+<td>MatInvent（非 MOF 专用）</td>
+<td>无机晶体</td>
+<td>Chen, Guo, Fako &amp; Schwaller 2026, <em>Nat. Mach. Intell.</em> 8, 1812, <a href="https://doi.org/10.1038/s42256-026-01334-5">10.1038/s42256-026-01334-5</a></td>
+<td>用强化学习微调扩散模型</td>
+<td>性质奖励</td>
+<td>—</td>
+<td>带隙候选 43 对 11（MatterGen）</td>
+<td>Zenodo 检查点</td>
+</tr>
+</tbody>
+</table></div>
+<p>读完这张表，有三点值得记住。</p>
+<p>第一，路线大致分三条：字符串或构筑块序列（SmVAE、ChatMOF、MOFGPT、MOFreinforce、LEMO Agent，以及 EGMOF）；粗粒度或体素的 3D 生成（MOFDiff、MOFFUSION、PRO-MOF、MOFFlow-2）；全原子（BBA、Mofasa、AtomMOF、GLASS、CoFi-MOF，连接体层面还有 DiffLinker）。EGMOF 属于第一条，但把“性质到描述符”单独交给一个扩散模型，所以换性质时只重训 <code>Prop2Desc</code>。</p>
+<p>第二，EGMOF 的对照范围有限。正文只比较了 MOFDiff、MOFFUSION 和基于 MOFNET 的遗传算法；BBA、Mofasa、PRO-MOF、MOFGen、MOFGPT、LEGO-MOF、LEMO Agent 都不在对照里。读“state-of-the-art”之类的表述时，要把范围限定在这三个基线。</p>
+<p>第三，实验合成是另一条线。BBA 和 MOFGen 都报告了合成出新 MOF，EGMOF 没有。MOFFUSION 是性质条件生成里最接近的先例（数值、类别、文本三种条件，81.7% 有效率）；EGMOF 的差异在小数据（1,000 条）与 29 个性质任务的广度，而不是绝对有效率。</p>
+<h2 id="3-指标口径">3. 指标口径</h2>
+<div class="table-scroll"><table>
+<colgroup>
+<col style="width: 33%" />
+<col style="width: 33%" />
+<col style="width: 33%" />
+</colgroup>
+<thead>
+<tr>
+<th>指标</th>
+<th>出处</th>
+<th>定义</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>EGMOF 结构有效率</td>
+<td>论文正文</td>
+<td>能被 PORMAKE 组装且几何优化成功的比例</td>
+</tr>
+<tr>
+<td>EGMOF 命中率（ε = 1σ）</td>
+<td>论文正文</td>
+<td>预测性质落在目标 ±1σ 内的比例，σ 取训练集目标性质的标准差</td>
+</tr>
+<tr>
+<td>MOFDiff 有效率</td>
+<td><a href="https://arxiv.org/abs/2310.10732">arXiv:2310.10732</a></td>
+<td>连接点匹配、力场松弛收敛、MOFChecker 通过三项都满足；另有 Match 与 VNU</td>
+</tr>
+<tr>
+<td>新颖性 / 唯一性</td>
+<td><a href="https://doi.org/10.1021/acs.cgd.9b01050">10.1021/acs.cgd.9b01050</a></td>
+<td>MOFid 不在训练集里即新颖；按 MOFid 去重即唯一</td>
+</tr>
+<tr>
+<td>MOFFUSION 81.7%</td>
+<td><a href="https://doi.org/10.1038/s41467-024-55390-9">10.1038/s41467-024-55390-9</a></td>
+<td>该文自有的“结构有效率”</td>
+</tr>
+<tr>
+<td>ChatMOF 87.5%</td>
+<td><a href="https://doi.org/10.1038/s41467-024-48998-4">10.1038/s41467-024-48998-4</a></td>
+<td>LLM 评判的任务准确率</td>
+</tr>
+<tr>
+<td>SmVAE 61.5%</td>
+<td><em>Nat. Mach. Intell.</em> 3, 76 (2021)</td>
+<td>构筑块相容性检查</td>
+</tr>
+<tr>
+<td>Mofasa 52.9%</td>
+<td><a href="https://arxiv.org/abs/2512.01756">arXiv:2512.01756</a></td>
+<td>MOFChecker 判定</td>
+</tr>
+</tbody>
+</table></div>
+<p>这些数字不能直接排成一张“谁更高”的表。EGMOF 的有效率只要求“能组装并优化”，不含 MOFChecker 或 MOSAEC 的化学检查；论文另外用这两个工具报告了化学与结构有效性。</p>
+<h2 id="4-数据库">4. 数据库</h2>
+<div class="table-scroll"><table>
+<colgroup>
+<col style="width: 20%" />
+<col style="width: 20%" />
+<col style="width: 20%" />
+<col style="width: 20%" />
+<col style="width: 20%" />
+</colgroup>
+<thead>
+<tr>
+<th>数据集</th>
+<th>内容</th>
+<th>规模</th>
+<th>许可</th>
+<th>入口</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>CoRE MOF 2019</td>
+<td>实验 CIF（溶剂处理，ASR/FSR）</td>
+<td>当前 v2.0.1：CR 10,367、NCR 8,714；v1 的 ASR 10,143 是 EGMOF 所用数字</td>
+<td>CC BY 4.0（CSD 来源的 CIF 仍受 CSD 条款约束）</td>
+<td><a href="https://zenodo.org/records/14184621">Zenodo 14184621</a>；<a href="https://doi.org/10.1021/acs.jced.9b00835">10.1021/acs.jced.9b00835</a></td>
+</tr>
+<tr>
+<td>CoRE MOF 2024</td>
+<td>实验 CIF（SI、CSD 修改版、CSD 未修改版）</td>
+<td>全库 40,837；SI 子集 8,300</td>
+<td>CC BY 4.0；CSD 子集需 CCDC 账号或许可</td>
+<td><a href="https://zenodo.org/records/15055758">Zenodo 15055758</a>；<a href="https://doi.org/10.1016/j.matt.2025.102140">10.1016/j.matt.2025.102140</a></td>
+</tr>
+<tr>
+<td>CoRE MOF 2025</td>
+<td>实验 CIF（含 2024-01 至 2025-02 的报道）</td>
+<td>全库 43,439；SI 子集 9,256</td>
+<td>CC BY 4.0</td>
+<td><a href="https://zenodo.org/records/15621349">Zenodo 15621349</a></td>
+</tr>
+<tr>
+<td>QMOF</td>
+<td>DFT 弛豫的 MOF 与配位聚合物</td>
+<td>v1 14,204；现称 20,000 以上；EGMOF 用 20,373</td>
+<td>CC BY 4.0</td>
+<td><a href="https://figshare.com/articles/dataset/QMOF_Database/13147324">Figshare</a>；<a href="https://doi.org/10.1016/j.matt.2021.02.015">10.1016/j.matt.2021.02.015</a></td>
+</tr>
+<tr>
+<td>hMOF</td>
+<td>理论 MOF</td>
+<td>137,953（MOFX-DB）；EGMOF 写 137,652</td>
+<td>批量复用许可未核实</td>
+<td><a href="https://mof.tech.northwestern.edu/databases">MOFX-DB</a>；<a href="https://doi.org/10.1038/nchem.1192">10.1038/nchem.1192</a></td>
+</tr>
+<tr>
+<td>ToBaCCo</td>
+<td>模板生成的理论 MOF</td>
+<td>13,512（原文）；13,511（MOFX-DB）</td>
+<td>未核实</td>
+<td><a href="https://github.com/tobacco-mofs/tobacco_3.0">tobacco_3.0</a>；<a href="https://doi.org/10.1021/acs.cgd.7b00848">10.1021/acs.cgd.7b00848</a></td>
+</tr>
+<tr>
+<td>L2M3 文本挖掘集</td>
+<td>从 4 万余篇论文抽取的实验合成条件与性质</td>
+<td>39,476 篇；32 项性质、21 类合成条件</td>
+<td>代码 MIT；数据条款未核实</td>
+<td><a href="https://github.com/Yeonghun1675/L2M3">Yeonghun1675/L2M3</a>；<a href="https://doi.org/10.1021/jacs.4c11085">10.1021/jacs.4c11085</a></td>
+</tr>
+<tr>
+<td>MOFSimplify</td>
+<td>文献挖掘的稳定性标签</td>
+<td>2,179 条溶剂脱除稳定性、3,132 条热稳定性</td>
+<td>数据条款未核实</td>
+<td><a href="https://zenodo.org/records/5737968">Zenodo 5737968</a>；<a href="https://doi.org/10.1038/s41597-022-01181-0">10.1038/s41597-022-01181-0</a></td>
+</tr>
+<tr>
+<td>MOFX-DB / mofdb</td>
+<td>计算吸附等温线与结构性质</td>
+<td>160,000 以上 MOF、286 个沸石、7 种吸附质、300 万以上吸附点</td>
+<td>代码 MIT</td>
+<td><a href="https://mof.tech.northwestern.edu">mof.tech.northwestern.edu</a>；<a href="https://doi.org/10.1021/acs.jced.2c00583">10.1021/acs.jced.2c00583</a></td>
+</tr>
+<tr>
+<td>PORMAKE 库</td>
+<td>拓扑与构筑块库；EGMOF 用它生成约 50 万理论 MOF 预训练 <code>Desc2MOF</code></td>
+<td>—</td>
+<td>MIT</td>
+<td><a href="https://github.com/Sangwon91/PORMAKE">Sangwon91/PORMAKE</a>；<a href="https://doi.org/10.1021/acsami.1c02471">10.1021/acsami.1c02471</a></td>
+</tr>
+</tbody>
+</table></div>
+<p>EGMOF 的 29 个性质数据集来自五个来源：PORMAKE 2 项（H₂ 77 K、1 bar 吸附，H₂ 扩散系数）；hMOF 16 项（CO₂ 298 K、0.5–2.5 bar；H₂ 77 K、2–100 bar；Kr 与 Xe 273 K、1–10 bar；CH₄ 298 K、0.5–35 bar；N₂ 298 K、0.9 bar）；CoRE MOF 6 项（Ar、N₂、O₂ 吸附，N₂ 与 O₂ 稀扩散，CO₂ Henry 系数）；QMOF 3 项（带隙、导带底、价带顶）；文本挖掘 2 项（实验密度、热稳定性）。同一个数据集在不同来源里规模不同（表中并列的数字），引用时要说明版本。</p>
+<h2 id="5-评测工具与基准">5. 评测工具与基准</h2>
+<div class="table-scroll"><table>
+<colgroup>
+<col style="width: 33%" />
+<col style="width: 33%" />
+<col style="width: 33%" />
+</colgroup>
+<thead>
+<tr>
+<th>工具 / 基准</th>
+<th>作用</th>
+<th>出处</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>MOFChecker</td>
+<td>重复检测、几何与电荷错误检查、结构修复</td>
+<td><em>Digital Discovery</em> 2025, <a href="https://doi.org/10.1039/D5DD00109A">10.1039/D5DD00109A</a></td>
+</tr>
+<tr>
+<td>MOSAEC</td>
+<td>基于金属氧化态的错误检查；在 14,796 个 CoRE 结构上 96% 标记准确率</td>
+<td><em>J. Am. Chem. Soc.</em> 2025, <a href="https://doi.org/10.1021/jacs.5c04914">10.1021/jacs.5c04914</a></td>
+</tr>
+<tr>
+<td>MOFClassifier</td>
+<td>区分“可直接计算”与“不可计算”的结构</td>
+<td><em>J. Am. Chem. Soc.</em> 2025</td>
+</tr>
+<tr>
+<td>Chen &amp; Manz</td>
+<td>CoRE MOF 中 CR 与 NCR 的几何与配位检查</td>
+<td><em>RSC Adv.</em> 2020, <a href="https://doi.org/10.1039/D0RA02498H">10.1039/D0RA02498H</a></td>
+</tr>
+<tr>
+<td>SCScore</td>
+<td>合成复杂度评分；EGMOF 要求新构筑块 SCScore &lt; 4</td>
+<td><em>J. Chem. Inf. Model.</em> 2018, <a href="https://doi.org/10.1021/acs.jcim.7b00622">10.1021/acs.jcim.7b00622</a></td>
+</tr>
+<tr>
+<td>LeMat-GenBench</td>
+<td>晶体生成模型的统一评测（稳定、唯一、新颖、有效、多样性、分布对齐、可合成性、效率）</td>
+<td><em>npj Comput. Mater.</em> 2026, <a href="https://doi.org/10.1038/s41524-026-02342-0">10.1038/s41524-026-02342-0</a>；<a href="https://github.com/LeMaterial/lemat-genbench">GitHub</a></td>
+</tr>
+<tr>
+<td>MatBench-Discovery</td>
+<td>热力学稳定性 F1 与发现加速因子</td>
+<td><em>Nat. Mach. Intell.</em> 2025, <a href="https://doi.org/10.1038/s42256-025-01055-1">10.1038/s42256-025-01055-1</a></td>
+</tr>
+</tbody>
+</table></div>
+<p>后两个是无机晶体基准，不是 MOF 专用的条件生成基准。MOF 生成论文目前各自定义指标，EGMOF 的 29 个任务也各自设定目标点（μ 与 μ ± σ）。</p>
+<h2 id="6-工具链">6. 工具链</h2>
+<div class="table-scroll"><table>
+<colgroup>
+<col style="width: 20%" />
+<col style="width: 20%" />
+<col style="width: 20%" />
+<col style="width: 20%" />
+<col style="width: 20%" />
+</colgroup>
+<thead>
+<tr>
+<th>工具</th>
+<th>在 EGMOF 中的角色</th>
+<th>版本（2026-12）</th>
+<th>许可</th>
+<th>入口</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>pymatgen</td>
+<td>CIF 与结构对象</td>
+<td>2026.10.24</td>
+<td>MIT</td>
+<td><a href="https://pymatgen.org/">pymatgen.org</a></td>
+</tr>
+<tr>
+<td>ASE</td>
+<td>原子模拟环境与文件 I/O</td>
+<td>3.30.0</td>
+<td>LGPL-2.1</td>
+<td><a href="https://ase-lib.org/">ase-lib.org</a></td>
+</tr>
+<tr>
+<td>Zeo++</td>
+<td>孔径、可及表面积、孔隙率；仓库调用外部 <code>zeo</code> 可执行文件并解析其输出</td>
+<td>0.3（2017）</td>
+<td>BSD 风格</td>
+<td><a href="http://www.zeoplusplus.org/">zeoplusplus.org</a></td>
+</tr>
+<tr>
+<td>pyzeo</td>
+<td>Zeo++ 的 Python 绑定（仓库未直接依赖）</td>
+<td>0.2.0</td>
+<td>Apache-2.0</td>
+<td><a href="https://github.com/FAIRmat-NFDI/pyzeo">FAIRmat-NFDI/pyzeo</a></td>
+</tr>
+<tr>
+<td>molSimplify</td>
+<td>RAC 描述符与金属氧簇识别</td>
+<td>2.0.0</td>
+<td>GPL-3.0</td>
+<td><a href="https://github.com/hjkgrp/molSimplify">hjkgrp/molSimplify</a></td>
+</tr>
+<tr>
+<td>RDKit</td>
+<td>SELFIES 与 SMILES 解析、3D 构象</td>
+<td>2026.9.3</td>
+<td>BSD-3-Clause</td>
+<td><a href="https://www.rdkit.org/">rdkit.org</a></td>
+</tr>
+<tr>
+<td>selfies</td>
+<td>SELFIES 字符串</td>
+<td>2.2.0</td>
+<td>Apache-2.0</td>
+<td><a href="https://github.com/aspuru-guzik-group/selfies">aspuru-guzik-group/selfies</a></td>
+</tr>
+<tr>
+<td>PORMAKE</td>
+<td>拓扑加构筑块到 CIF</td>
+<td>0.2.3</td>
+<td>MIT</td>
+<td><a href="https://github.com/Sangwon91/PORMAKE">Sangwon91/PORMAKE</a></td>
+</tr>
+<tr>
+<td>xTB</td>
+<td>新构筑块的半经验优化；<code>make_bbs.py</code> 按需下载</td>
+<td>6.7.1</td>
+<td>未核实</td>
+<td><a href="https://github.com/grimme-lab/xtb">grimme-lab/xtb</a></td>
+</tr>
+<tr>
+<td>PyTorch</td>
+<td>扩散模型与 Transformer</td>
+<td>2.15.0</td>
+<td>BSD-3-Clause</td>
+<td><a href="https://pytorch.org/">pytorch.org</a></td>
+</tr>
+<tr>
+<td>Lightning</td>
+<td>训练循环</td>
+<td>2.6.6</td>
+<td>Apache-2.0</td>
+<td><a href="https://lightning.ai/">lightning.ai</a></td>
+</tr>
+<tr>
+<td>Transformers</td>
+<td>Transformer 组件</td>
+<td>5.26.0</td>
+<td>Apache-2.0</td>
+<td><a href="https://huggingface.co/docs/transformers/index">huggingface.co</a></td>
+</tr>
+<tr>
+<td>scikit-learn</td>
+<td>随机森林性质预测与指标</td>
+<td>1.9.1</td>
+<td>BSD-3-Clause</td>
+<td><a href="https://scikit-learn.org/">scikit-learn.org</a></td>
+</tr>
+<tr>
+<td>skl2onnx</td>
+<td>随机森林导出为 ONNX</td>
+<td>1.20.0</td>
+<td>Apache-2.0</td>
+<td><a href="https://onnx.ai/sklearn-onnx/">onnx.ai/sklearn-onnx</a></td>
+</tr>
+<tr>
+<td>ONNX Runtime / ort</td>
+<td><code>egmof-rs</code> 的推理运行时（Rust <code>ort</code> 2.0.0-rc.10，Windows 用 DirectML）</td>
+<td>1.32.0</td>
+<td>MIT</td>
+<td><a href="https://onnxruntime.ai/">onnxruntime.ai</a></td>
+</tr>
+<tr>
+<td>RASPA2 / RASPA3</td>
+<td>论文里的 GCMC 模拟；仓库本身不含 GCMC 模块</td>
+<td>2.0.47 / 3.1.0</td>
+<td>MIT</td>
+<td><a href="https://github.com/iRASPA">iRASPA</a></td>
+</tr>
+</tbody>
+</table></div>
+<p>版本号取自各项目的发布页或 PyPI（2026-12 核查）。</p>
+<p>仓库里没有 RASPA 或 GCMC 代码：吸附性质在仓库内由随机森林代理模型评估，RASPA 是论文和外部验证用的“真值”引擎。许可上有几处要注意：molSimplify 是 GPL-3.0，mofid 是 GPL-2.0，OpenBabel 是 GPL-2.0，ASE 是 LGPL-2.1；CCDC 的 CSD 数据（尤其 CSD-Materials）需要付费订阅，ToposPro 是付费软件。仓库以 MIT 发布，调用这些工具不改变仓库代码的许可，但分发包含它们的二进制产物时会带上 copyleft 义务。拓扑分析方面可用的有 RCSR（约 3,100 个命名周期网络）、CrystalNets.jl（1.2.0，MIT）、Systre（随 Gavrog 发布，2019 年后未更新）和 TopCryst（免费网页服务）。</p>
+<h2 id="7-评价背景储氢目标容量定义与模拟">7. 评价背景：储氢目标、容量定义与模拟</h2>
+<p>美国能源部（DOE）的车载储氢目标针对轻型车，按整套系统、可用容量计：</p>
+<div class="table-scroll"><table>
+<thead>
+<tr>
+<th>目标年份</th>
+<th>质量容量（wt% H₂）</th>
+<th>体积容量（g H₂/L）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>2020</td>
+<td>4.5（1.5 kWh/kg）</td>
+<td>30（1.0 kWh/L）</td>
+</tr>
+<tr>
+<td>2025</td>
+<td>5.5（1.8 kWh/kg）</td>
+<td>40（1.3 kWh/L）</td>
+</tr>
+<tr>
+<td>终极（约 2050）</td>
+<td>6.5（2.2 kWh/kg）</td>
+<td>50（1.7 kWh/L）</td>
+</tr>
+</tbody>
+</table></div>
+<p>来源：<a href="https://www.energy.gov/cmei/fuels/doe-technical-targets-onboard-hydrogen-storage-light-duty-vehicles">DOE Technical Targets for Onboard Hydrogen Storage for Light-Duty Vehicles</a>（页面标注最后更新 2019-12-26）。</p>
+<p>这些数值包含储罐、阀门、管路、保温和所有附件，并且要在寿命末期满足。2017 年修订时把终极目标从 7.5 wt% 与 70 g/L 下调，旧表仍在流传。EGMOF 报告的 77 K、5 bar 体积吸附量（g/L）是材料级数值，不能直接与上表对照；论文自己说明这个条件对应车载储氢的工作容量区间（5–100 bar）。</p>
+<p>容量的几种定义要分清：excess（表面过量，仪器直接测得）、absolute（过量加上吸附相体积内的气体）、total（含孔体积内的全部气体）、usable 或 working（充装态与放出态之间可放出的量，吸附剂常用 100 bar 充、5 bar 放）。DOE 目标指的是系统级的 usable 容量。来源：Roy &amp; Kondo, <em>Sci. Technol. Adv. Mater.</em> 27(1), 2722037 (2026)，<a href="https://pmc.ncbi.nlm.nih.gov/articles/PMC13757822/">PMC13757822</a>。</p>
+<p>GCMC 是 MOF 吸附模拟的常规做法，事实上的标准程序是 RASPA。骨架的 Lennard-Jones 参数常用 UFF 或 DREIDING，H₂ 常用伪 Feynman–Hibbs 修正。已知局限包括：电荷分配是主要的不确定性来源，对开放金属位点的描述较差，骨架柔性常被忽略。来源：Rahbari <em>et al.</em>, <em>Chem. Rev.</em> 125, 11878 (2025)，<a href="https://pmc.ncbi.nlm.nih.gov/articles/PMC12746421/">PMC12746421</a>；<em>Energy Environ. Sci.</em> 2023, <a href="https://pubs.rsc.org/en/content/articlehtml/2023/ee/d3ee00858d">d3ee00858d</a>。</p>
+<p>MOF 逆向设计论文常用的其他应用指标：CO₂ 工作容量（烟气 CO₂/N₂ = 0.15/0.85，298 K、1 bar；常见门槛是 &gt;2 mmol/g 且 CO₂/N₂ 选择性 &gt;50，对照 13X 分子筛）、大气集水（MOF-801）、CH₄ 吸附（35 或 65 bar 充、5 bar 放）。可合成性方面，MOFSimplify 给出 0–1 的稳定性分数，EGMOF 要求新构筑块 SCScore &lt; 4；综述指出“可合成性”目前没有公认定义（<a href="https://doi.org/10.1038/s41467-025-59952-3">10.1038/s41467-025-59952-3</a>）。</p>
+<h2 id="8-延伸阅读">8. 延伸阅读</h2>
+<ul>
+<li>Duan, C. <em>et al.</em> The rise of generative AI for metal-organic framework design and synthesis. <em>Matter</em> 9(5), 102748 (2026). <a href="https://doi.org/10.1016/j.matt.2026.102748">10.1016/j.matt.2026.102748</a>；<a href="https://arxiv.org/abs/2508.13197">arXiv:2508.13197</a></li>
+<li>Machine learning to design metal–organic frameworks: progress and challenges from a data efficiency perspective. <em>Mater. Horiz.</em> 13, 1694–1715 (2026). <a href="https://doi.org/10.1039/D5MH01467K">10.1039/D5MH01467K</a></li>
+<li>Xie <em>et al.</em> <em>Digital Discovery</em> (2025). <a href="https://doi.org/10.1039/D5DD00221D">10.1039/D5DD00221D</a>（按方法列出训练集规模与指标）</li>
+<li>Cleeton, C. &amp; Sarkisov, L. <em>Nat. Commun.</em> 16, 4806 (2025). <a href="https://doi.org/10.1038/s41467-025-59952-3">10.1038/s41467-025-59952-3</a>（有效率与唯一性指标的局限，以及可合成性问题）</li>
+<li>Moosavi, S. M. <em>et al.</em> <em>Nat. Commun.</em> 11, 4068 (2020). <a href="https://doi.org/10.1038/s41467-020-17701-0">10.1038/s41467-020-17701-0</a>（RACs 与 MOF 描述符）</li>
+<li>Roy &amp; Kondo, Counting hydrogen in porous adsorbents. <em>Sci. Technol. Adv. Mater.</em> 27(1), 2722037 (2026). <a href="https://pmc.ncbi.nlm.nih.gov/articles/PMC13757822/">PMC13757822</a></li>
+<li>Rahbari <em>et al.</em>, Molecular Simulation of Hydrogen Systems. <em>Chem. Rev.</em> 125, 11878 (2025). <a href="https://pmc.ncbi.nlm.nih.gov/articles/PMC12746421/">PMC12746421</a></li>
+</ul>
+</main></body></html>

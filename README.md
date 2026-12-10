@@ -11,7 +11,15 @@
 
 > **项目说明**：本仓库 Fork 自 [`Yeonghun1675/EGMOF`](https://github.com/Yeonghun1675/EGMOF)（包版本 `0.1.0`） · 论文：*EGMOF: Efficient Generation of Metal-Organic Frameworks Using a Hybrid Diffusion-Transformer Architecture*（*Nature Communications*, 2026）
 
-**EGMOF** 是一个基于 PyTorch Lightning 的金属有机框架（Metal-Organic Frameworks, MOFs）条件逆向生成框架。它通过 **183 维物理化学/几何描述符中间表示** 将「性质到描述符生成（`Prop2Desc` 1D 条件扩散模型）」与「描述符到 MOF 构筑序列解码（`Desc2MOF` Seq2Seq Transformer）」解耦，并引入反向验证器（`MOF2Desc`）结合随机森林特征重要性进行加权均方误差（WMSE）引导筛选，最终利用 RDKit + xTB 与 PORMAKE 自动组装出可合成的 3D 周期性 MOF 晶体结构（`.cif`）。
+**EGMOF** 是一个基于 PyTorch Lightning 的金属有机框架（Metal-Organic Frameworks, MOFs）条件逆向生成框架。它通过 **183 维物理化学/几何描述符中间表示** 将「性质到描述符生成（`Prop2Desc` 1D 条件扩散模型）」与「描述符到 MOF 构筑序列解码（`Desc2MOF` Seq2Seq Transformer）」解耦，并引入反向验证器（`MOF2Desc`）结合随机森林特征重要性进行加权均方误差（WMSE）引导筛选，最终利用 RDKit + xTB 与 PORMAKE 组装出供几何与性质验证的候选 3D 周期性 MOF 晶体结构（`.cif`）。
+
+[**打开 EGMOF 交互学习网站**](https://felixjiashengfu.github.io/EGMOF/) · [模型推导与手算](docs/guide/model-derivations.md) · [晶体化学与吸附物理](docs/guide/structure-and-adsorption.md) · [全仓库文件树](docs/ARCHITECTURE.md)
+
+<p align="center">
+  <a id="paper-fig-1" href="docs/figures/fig1_framework.png"><img src="docs/figures/fig1_framework.png" alt="Figure 1: EGMOF 架构原理与混合扩散-Transformer 流程" width="92%"></a>
+</p>
+
+**图 1 从左往右读。** 例如把储氢目标定为 **25 g/L**：先在该条件下采样一组 183 维描述符，再从同一组描述符解码出若干种构筑方案。哪一种更接近这组数，可以用模型反算；它在 77 K、5 bar 下能吸附多少氢，则需要晶体结构和独立的性质验证。沿着这个例子读 [逐步推导](docs/guide/model-derivations.md) 和 [吸附物理](docs/guide/structure-and-adsorption.md)。本页论文图 1–7 的图号依 Han、Kang 等人的 [arXiv v3](https://arxiv.org/abs/2511.03122v3)，图片按 [CC BY-NC-ND 4.0](https://creativecommons.org/licenses/by-nc-nd/4.0/) 展示。
 
 > 📚 **学习指南**：[`docs/guide/`](docs/guide/README.md) 用 7 章中英双语讲解，从化学、机器学习和工程三个角度一步步读懂 EGMOF。每个概念都对应到标准教材的具体章节（[教材对应总表](docs/guide/TEXTBOOKS.md)），并附推导、手算例子和习题。本 README 讲“是什么”，指南讲“为什么”和“怎么验证”。
 >
@@ -97,13 +105,11 @@
 **EGMOF 的四大核心突破：**
 
 - **模块化描述符解耦范式（Modular Descriptor-Mediated Paradigm）**：将复杂的「目标性质 $\to$ 3D MOF 结构」分解为轻量的「目标性质 $\to$ 183 维描述符（`Prop2Desc`）」与通用的「183 维描述符 $\to$ MOF 构筑序列（`Desc2MOF`）」，并配合反向预测器 `MOF2Desc` 形成闭环校验与加权排序。
-- **一次预训练、跨任务低成本复用**：`Desc2MOF` 与 `MOF2Desc` 仅学习与具体性质无关的「183 维描述符 $\leftrightarrow$ MOF 构筑序列」通用双射，在 **~500,000** 个 PORMAKE 理论 MOF 上预训练一次后即冻结复用；面对新性质任务时**仅需重新训练轻量的 1D 扩散模型 `Prop2Desc`**，使单 epoch 训练时间减少 **53%**，训练显存占用降低 **82%**。
+- **一次预训练、跨任务低成本复用**：`Desc2MOF` 与 `MOF2Desc` 仅学习与具体性质无关的「183 维描述符 $\leftrightarrow$ MOF 构筑序列」双向预测关系，在 **~500,000** 个 PORMAKE 理论 MOF 上预训练一次后即冻结复用；面对新性质任务时**仅需重新训练轻量的 1D 扩散模型 `Prop2Desc`**，使单 epoch 训练时间减少 **53%**，训练显存占用降低 **82%**。
 - **极致小数据高效性**：在 `1,000`–`18,463` 条样本的储氢（77 K, 5 bar）基准上，EGMOF 取得了平均 **94% 结构有效率**与 **91% 条件命中率**（$\varepsilon = 1\sigma$），相比最优基线提升高达 **39% 有效率**与 **29% 命中率**，在仅 `1,000` 条训练样本下依然保持约 `91%` 有效率与接近 `89%` 命中率。
-- **支持全新有机配体合成**：`Desc2MOF` 词表融合预定义金属构筑单元与含连接位点标记 `[Lr]` 的 **SELFIES 子词**，可在 29 类多样化性质跨库测试中实现 **87% 平均有效率**与 **83% 平均命中率**，并成功发现 **20 个全新有机节点**与 **63 个全新有机边**（全部满足合成复杂度 `SCScore < 4`），产出 **120 个**同时通过 `MOFChecker + MOSAEC` 严格化学校验的全新 MOF。
+- **支持生成新有机配体候选**：`Desc2MOF` 词表融合预定义金属构筑单元与含连接位点标记 `[Lr]` 的 **SELFIES 子词**，可在 29 类多样化性质跨库测试中实现 **87% 平均有效率**与 **83% 平均命中率**，并成功发现 **20 个全新有机节点**与 **63 个全新有机边**（全部满足合成复杂度 `SCScore < 4`），产出 **120 个**同时通过 `MOFChecker + MOSAEC` 严格化学校验的全新 MOF。
 
-<p align="center">
-  <img src="docs/figures/fig1_framework.png" alt="Figure 1: EGMOF 架构原理与混合扩散-Transformer 流程" width="92%">
-</p>
+[查看图 1 原图](docs/figures/fig1_framework.png)
 
 > **图 1 | EGMOF 模型概念与系统架构示意图（Fig. 1）**
 > **（a）基于描述符的逆向设计概念与模块化拆解**：在 MOF 描述符空间中通过比对物理/几何约束筛选匹配的 MOF 结构；将任务解耦为针对各下游性质独立训练的低开销 `Prop2Desc` 模块，以及在 ~50 万结构上一次预训练并冻结的高开销 `Desc2MOF` 模块。**（b）混合扩散–Transformer 详细计算流**：`Prop2Desc` 以目标性质为条件（`Ⓒ` 表示特征拼接）执行 $T=1{,}000$ 步反向去噪生成 183 维目标描述符；随后 `Desc2MOF` Transformer 以自回归方式逐 Token 预测拓扑、配位数、金属节点/边与含 `[Lr]` 连接位点的 SELFIES 序列，组装出用户期望的 MOF 结构。
@@ -123,10 +129,10 @@ EGMOF 的端到端推理与三维结构构建主要由 [`src/egmof/egmof.py`](sr
 flowchart LR
     T["目标性质 Target<br/>numeric / binary / class / null"] --> P2D["Prop2Desc (Unet1D)<br/>T=1000 步 1D 条件扩散采样"]
     P2D -->|"反归一化输出<br/>[B, 183]"| D2M["Desc2MOF (Seq2Seq Transformer)<br/>Beam Search (beam_width=topk)"]
-    D2M -->|"生成离散 Token 序列<br/>[B, topk, 512]"| VAL{"is_valid 四步校验<br/>拓扑 / CN / SELFIES"}
-    VAL -->|"无效候选"| DROP["记录 log_list 并过滤"]
-    VAL -->|"有效候选"| M2D["MOF2Desc (MOFEncoder)<br/>反向预测 [B*topk, 183]"]
-    M2D -->|"计算 WMSE 排序<br/>过滤 wmse < 0.5"| SEL["筛选最低 WMSE 最优结构<br/>可选 Random Forest 预测 pred_value"]
+    D2M -->|"[B, topk, 512]"| VAL["is_valid 计算语法掩码"]
+    D2M -->|"全部候选"| M2D["MOF2Desc 预测 [B*topk, 183]"]
+    VAL --> SEL["有权重时选最低 WMSE 的有效束并按阈值过滤<br/>无权重时按第 2.2 节选束"]
+    M2D --> SEL
     SEL -->|"build_cif=True"| BB["selfies2bb / make_bb<br/>ETKDGv3 + xTB 优化生成 .xyz"]
     BB --> CIF["PORMAKE 组装与几何过滤<br/>name_to_mof -> .cif"]
 ```
@@ -137,12 +143,12 @@ flowchart LR
 
 | 阶段 | 代码入口 | 核心操作 | 输入形状 / 类型 | 输出形状 / 类型 |
 | :--- | :--- | :--- | :--- | :--- |
-| **1. 条件编码与扩散初始化** | `Prop2Desc.sample()` ([`prop2desc/model.py`](src/egmof/prop2desc/model.py)) | 将 `target_value` 通过 `Scaler.encode_target()` 标准化；将维度 `183` 向上零填充至 `dim_mults[-1]` 倍数（`184`），采样高斯噪声 $x_T \sim \mathcal{N}(0, I)$ | `target`: 标量 / 张量 | `x_t`: `[B, 1, 184]` |
-| **2. 1D 条件反向去噪** | `Unet1D.forward()` ([`prop2desc/unet.py`](src/egmof/prop2desc/unet.py)) | 从 $t = 1000 \dots 1$ 迭代拼接条件通道 `[B, 2, 184]` 预测噪声，切片 `[:, :, :183]` 后经 `Scaler.decode()` 还原为原始物理量纲 | `[B, 1, 184]` | `desc_tensor`: `[B, 183]` |
+| **1. 条件编码与扩散初始化** | `Prop2Desc.sample()` ([`prop2desc/model.py`](src/egmof/prop2desc/model.py)) | 将 `target_value` 通过 `Scaler.encode_target()` 标准化；在 `dim_mults[-1]` 的整倍数长度（`184`）上直接采样高斯噪声 $x_T \sim \mathcal{N}(0, I)$ | `target`: 标量 / 张量 | `x_t`: `[B, 1, 184]` |
+| **2. 1D 条件反向去噪** | `Unet1D.forward()` ([`prop2desc/unet.py`](src/egmof/prop2desc/unet.py)) | 从 $t = 1000 \dots 1$ 迭代拼接条件通道 `[B, 2, 184]` 预测噪声，切片 `[:, :, :183]` 后经 `Scaler.decode()` 还原物理量纲，调用方压缩通道轴 | `[B, 1, 184]` | `desc_tensor`: `[B, 183]` |
 | **3. 描述符标准化与词元解码** | `run_desc2mof()` ([`generate.py`](src/egmof/generate.py)) | 经预训练 `Desc2MOF` 的 `Scaler` 标准化为 `[B, 183, 1]`，调用 `Desc2MOF.model.generate_beam(beam_width=topk, temperature=temperature)` | `[B, 183]` | `preds_output`: `[B, topk, 512]` |
 | **4. 语法与配位校验** | `_parse_mof_output()` / `is_valid()` ([`desc2mof/utils.py`](src/egmof/desc2mof/utils.py)) | 剥离 `EOS`/`PAD`，执行拓扑首词元、段数、预定义 BB 配位数与 `[Lr]` 计数及 SELFIES 往返编码四步校验 | `[B * topk, 512]` | `valid_mask`: `[B * topk]` (`bool`) |
 | **5. 反向描述符预测与 WMSE** | `run_mof2desc_and_select()` ([`generate.py`](src/egmof/generate.py)) | 由 `Desc2MOFOutputDataset` 剥离 `PAD/SOS/EOS` 构建 `attention_mask`，输入 `MOF2Desc` 预测归一化描述符，按权重计算 `cal_wmse()` | `[B * topk, 512]` | `wmse`: `[B, topk]`、`mof2desc_preds`: `[B * topk, 183]` |
-| **6. 最优候选筛选与回归预测** | `run_mof2desc_and_select()` ([`generate.py`](src/egmof/generate.py)) | 对有效候选屏蔽无效位（置为 `inf`）取 `argmin`；过滤保留 `wmse < wmse_target`（默认 `0.5`）；若存在 `sk_model`，调用 `sk_predict()` | `[B, topk]` | `DataFrame`（列含 `filename`, `wmse`, `pred_value`, 可选 183 维特征） |
+| **6. 最优候选筛选与回归预测** | `run_mof2desc_and_select()` ([`generate.py`](src/egmof/generate.py)) | 有权重时屏蔽无效束，选最小 WMSE 并要求其严格低于阈值。无权重时选束 0，只检查组内是否有任一有效束 | `[B, topk]` | `DataFrame`（`filename`，有权重时附 `wmse`，有预测器及其缩放器时附 `pred_value`，可选 183 维特征） |
 | **7. 3D 构筑块与晶体组装** | `EGMOF.generate(..., build_cif=True)` ([`egmof.py`](src/egmof/egmof.py)) | 若文件名包含 `[Lr]` SELFIES 片段，则调用 `make_bb()` 生成 `Gen_E*`/`Gen_N*.xyz`，再由 `name_to_mof()` 组装并执行物理过滤 | `filename: str` | `.cif` 文件及 `DataFrame["cif"]` 列 |
 
 ---
@@ -211,6 +217,14 @@ $$D_{d}^{\text{scope}}(a) = \sum_{i \in S_{\text{start}}} \sum_{j \in S_{\text{s
 
 ---
 
+### 从两个真实晶体读懂孔腔和孔窗
+
+仓库的 Zeo++ 输出中，`ecf+N331+Custom_E30` 和 `srs+N298+E0` 能容纳的最大内含球直径分别是 **17.61 Å** 和 **17.63 Å**。乍看之下孔腔几乎一样大。沿图中这两行看圆点：能沿周期连通路径穿过框架的最大自由球直径却分别只有 **9.15 Å** 和 **16.43 Å**。这解释了为什么描述符里需要同时保留 `di` 与 `df`。
+
+![仓库八个晶体的最大自由球与最大内含球直径，按自由球直径排序](docs/illustrations/pore-windows.png)
+
+每行取自一个结构的 `.res` 文件；圆点标记通行尺度，菱形标记容纳尺度，横轴单位为 Å。这是本仓库样例数据的重绘。要从孔隙几何走到平衡吸附量，还要给定气体、温度、逸度和主客体相互作用。[原始 Zeo++ 输出](src/egmof/descriptors/cif_opt) · [绘图脚本](docs/illustrations/plot_pore_windows.py) · [从晶胞体积推导储氢量](docs/guide/structure-and-adsorption.md)
+
 ## 4. 三大核心模型源码级深度解剖
 
 ### 4.1 Prop2Desc：1D 条件去噪扩散模型
@@ -231,14 +245,14 @@ $$q(X_t \mid X_0) = \mathcal{N}\left(\sqrt{\bar{\alpha}_t}\, X_0,\; (1 - \bar{\a
 
 $$p_\theta(X_{0:T} \mid c) = p(X_T)\prod_{t=1}^T p_\theta(X_{t-1} \mid X_t, c), \qquad p_\theta(X_{t-1} \mid X_t, c) = \mathcal{N}\left(\mu_\theta(x_t, t, c),\; \sigma_t^2 I\right)$$
 
-变分下界化简为时间步均匀采样的噪声预测均方误差损失 `F.mse_loss(pred_noise, noise)`。在反向采样循环（`Prop2Desc.sample`，`t = 1000 ... 1`）中，均值与后验标准差由下式给出：
+实现采用 DDPM 的简化训练目标，对均匀抽取的时间步计算不带时间权重的噪声预测均方误差 `F.mse_loss(pred_noise, noise)`。在反向采样循环（`Prop2Desc.sample`，`t = 1000 ... 1`）中，均值与后验标准差由下式给出：
 
 $$\mu_\theta(x_t, t, c) = \frac{1}{\sqrt{\alpha_t}}\left(x_t - \frac{1 - \alpha_t}{\sqrt{1 - \bar{\alpha}_t}}\, \epsilon_\theta(x_t, t, c)\right), \qquad x_{t-1} = \mu_\theta(x_t, t, c) + \sigma_t z, \quad z \sim \mathcal{N}(0, I)$$
 
 $$\tilde{\beta}_t = \sigma_t^2 = \beta_t \cdot \frac{1 - \bar{\alpha}_{t-1}}{1 - \bar{\alpha}_t}$$
 
 - **`BetaScheduler` 实现细节（[`scheduler.py`](src/egmof/prop2desc/scheduler.py)）**：
-  - **调度类型**：支持 `linear`（默认：`beta_start = 1e-4` $\to$ `beta_end = 2e-2`，共 $T=1000$ 步）与 `cosine`（$s = 0.008$，按 $\bar{\alpha}_t = \cos^2\left(\frac{t/T + s}{1+s}\cdot \frac{\pi}{2}\right)$ 计算后将 $\beta_t$ 裁剪至 $[0.0001, 0.9999]$）；
+  - **调度类型**：支持 `linear`（默认：`beta_start = 1e-4` $\to$ `beta_end = 2e-2`，共 $T=1000$ 步）与 `cosine`（$s = 0.008$，取 $f(t)=\cos^2\!\left(\frac{t/T+s}{1+s}\frac{\pi}{2}\right)$，用 $1-f(t)/f(t-1)$ 构造 $\beta_t$ 并裁剪至 $[0.0001, 0.9999]$）；
   - **前置零索引对齐（Zero-Prepend Indexing）**：`_get_betas()` 执行 `torch.cat([torch.zeros([1]), betas], dim=0)`，使缓冲数组长度变为 `T + 1 = 1001`，索引 `0` 处对应 $\beta_0 = 0, \alpha_0 = 1, \bar{\alpha}_0 = 1, \sigma_0 = 0$，从而保证离散时间步 $t \in \{1, \dots, 1000\}$ 可直接作为张量下标对齐 $\beta_t, \alpha_t, \bar{\alpha}_t, \bar{\alpha}_{t-1}$ 与 $\sigma_t$。
 
 - **多模态条件注入机制（`get_cond_batch`）**：
@@ -262,7 +276,7 @@ $$\tilde{\beta}_t = \sigma_t^2 = \beta_t \cdot \frac{1 - \bar{\alpha}_{t-1}}{1 -
 | **`ups[0]`** | 弹栈拼接（`192+96=288`）$\to$ `ResnetBlock(288, 192)` $\to$ 弹栈拼接（`192+96=288`）$\to$ `ResnetBlock(288, 192)` $\to$ `Residual(PreNorm(LinearAttention(192)))` $\to$ `Upsample(scale_factor=2, 'nearest') + Conv1d(192, 96, k=3, p=1)` | `[B, 192, 92]` | `[B, 96, 184]` |
 | **`ups[1]`** | 弹栈拼接（`96+96=192`）$\to$ `ResnetBlock(192, 96)` $\to$ 弹栈拼接（`96+96=192`）$\to$ `ResnetBlock(192, 96)` $\to$ `Residual(PreNorm(LinearAttention(96)))` $\to$ `Conv1d(96, 96, k=3, p=1)` | `[B, 96, 184]` | `[B, 96, 184]` |
 | **`final` 输出头** | 拼接初始残差 `r`（`96+96=192`）$\to$ `ResnetBlock(192, 96)` $\to$ `Conv1d(96, 1, k=1)` | `[B, 96, 184]` | `[B, 1, 184]` |
-| **切片与反归一化** | 采样结束后截取 `[:, :, :183]`，经 `Scaler.decode()` 还原为原始尺度 | `[B, 1, 184]` | `[B, 183]` |
+| **切片与反归一化** | 采样结束后截取 `[:, :, :183]`，经 `Scaler.decode()` 还原为原始尺度，调用方再 `squeeze(1)` | `[B, 1, 184]` | `[B, 1, 183]` → `[B, 183]` |
 
 > 注：在部分下游任务（如 [`config/various_dataset/bandgap.yaml`](config/various_dataset/bandgap.yaml)）中配置了三尺度下采样 `dim_mults: [1, 2, 4]`（且 `lr: 0.001`），因填充后的序列长度 `184` 可被 `4` 整除，空间长度会依次经历 `184 → 92 → 46` 并对称上采样恢复。
 
@@ -307,10 +321,9 @@ $$L_{CE} = -\frac{1}{N} \sum_{i=1}^B \sum_{t=1}^T \mathbf{1}[y_{i,t} \neq \text{
 
 $$L_{comb} = \frac{1}{B} \sum_{i=1}^B \sum_{t=1}^T \sum_{v \notin V_{i,t}} p_{i,t,v}$$
 
-其中 $V_{i,t}$ 表示在当前预测拓扑约束下的合法词元集合，$L_{comb}$ 用于惩罚分配给非法结构组合的概率质量。
+其中 $N$ 为批次内的非 PAD 目标数。教师强制训练时，程序用**标签中的拓扑、当前位置的角色及该构筑段的期望连接数**构造 $V_{i,t}$。构筑块内容位允许匹配连接数的库中构筑块以及 SELFIES 子词，PAD 位使用全词表，贡献的惩罚为零。组合项对位置求和，再对样本取均值。[构造合法集合及损失](src/egmof/desc2mof/model.py#L105-L188)
 
-> **⚠️ 论文 vs 代码实现差异说明（Paper-vs-Code Note）**：
-> 在当前代码库的 `Desc2MOF.training_step`（[`src/egmof/desc2mof/model.py#L135-L162`](src/egmof/desc2mof/model.py#L135-L162)）中，实际**仅计算并优化交叉熵损失** `F.cross_entropy(logits.view(-1, 1885), target_output.view(-1), ignore_index=0)`（配合 `AdamW(lr=1e-3)` 与 `warmup_steps=0.1` 的余弦学习率调度）。[`config/desc2mof_training_config.yaml#L41`](config/desc2mof_training_config.yaml#L41) 中的 `alpha: 0.1` 以及 `desc2mof/model.py` 文档字符串中提及的 `cal_combination_loss`（RMSD/组合惩罚损失）目前在源码中仅为预留配置与注释，并未在训练循环中实际调用。
+当前 fork 在 `alpha > 0` 时优化 $L_{CE}+\alpha L_{comb}$，否则只用 $L_{CE}$。训练配置给出 `alpha: 0.1`。两个合法构筑块可以分担概率质量，而交叉熵仍会鼓励标签中的那一个。[训练循环](src/egmof/desc2mof/model.py#L338-L382) · [训练配置](config/desc2mof_training_config.yaml) · [数值例子](docs/guide/model-derivations.md)
 
 #### 双模式解码策略对比
 
@@ -318,12 +331,12 @@ $$L_{comb} = \frac{1}{B} \sum_{i=1}^B \sum_{t=1}^T \sum_{v \notin V_{i,t}} p_{i,
 
 | 解码方法 | 调用位置 | 核心机制 | 长度与终止控制 |
 | :--- | :--- | :--- | :--- |
-| **`generate_beam`**（默认推理） | `run_desc2mof()` 默认调用 | 标准全序列集束搜索（默认 `beam_width=5`, `temperature=1.0`），结合预计算浮点上三角因果掩码与 `PAD` 键屏蔽，在下标（非 `PAD` token 个数 − 1）处提取 logits | **EOS 锁定**（一旦某束以 `EOS` 结尾，强制其余词元概率为 $-\infty$、仅允许 `EOS` 且停止长度递增）+ 可选 **GNMT 长度惩罚** $\text{lp}(L) = \left(\frac{5+L}{6}\right)^{0.6}$（`length_penalty_alpha=0.6`） |
+| **`generate_beam`**（默认推理） | `run_desc2mof()` 默认调用 | 标准全序列集束搜索（默认 `beam_width=5`, `temperature=1.0`），结合预计算浮点上三角因果掩码与 `PAD` 键屏蔽，在下标（非 `PAD` token 个数 − 1）处提取 logits | **EOS 锁定**（一旦某束以 `EOS` 结尾，将其余词元的 logits 设为 $-\infty$、仅允许 `EOS` 且停止长度递增）+ 可选 **GNMT 长度惩罚** $\text{lp}(L) = \left(\frac{5+L}{6}\right)^{0.6}$（`length_penalty_alpha=0.6`） |
 | **`generate_beam_session_greedy`**（结构分段式解码） | `desc2mof/model.py` 可选方法（未在 `run_desc2mof` 中启用） | 先对首 Token 拓扑执行 `beam_expand`，再在最多 `max_blocks=4` 个构筑单元段中依次对 `[CN_k]` 与首内容词元做束扩展，随后在需要生成多词元 SELFIES 的束上调用 `greedy_until_sep()` 贪心解码直至 `[SEP]`/`[EOS]`/`[PAD]` | 通过 `last_valid_token()` 跨变长 `PAD` 动态定位最右侧真实 Token 索引与位置编号，段结束后再补一步预测 `[EOS]` |
 
 #### `is_valid` 四步形式化校验规则（[`src/egmof/desc2mof/utils.py`](src/egmof/desc2mof/utils.py)）
 
-对 `Desc2MOF` 输出的每一条候选序列，系统在送入 `MOF2Desc` 打分后必须依次通过以下 4 步严格检验：
+对 `Desc2MOF` 输出的每一条候选序列，`is_valid` 按下列规则计算有效性掩码，用于后续选束：
 
 1. **非空序列检验**：剔除 `EOS`（`2`）与 `PAD`（`0`）后序列长度必须大于 `0`；
 2. **拓扑合法性与期望配位数构建**：首 Token `seq[0]` 必须存在于 `topo_cn_dict`，由此查表提取该拓扑要求的各节点配位数 `node_cns` 与边数 `edge_count`，构造有序期望配位数向量 `expected_cns = [int(x) for x in node_cns] + [2] * edge_count`；
@@ -355,10 +368,7 @@ $$L_{comb} = \frac{1}{B} \sum_{i=1}^B \sum_{t=1}^T \sum_{v \notin V_{i,t}} p_{i,
 
 $$\text{WMSE}(x, \hat{x}) = \frac{\sum_{d=1}^{183} w_d \left(x_d - \hat{x}_d\right)^2}{\sum_{d=1}^{183} w_d}$$
 
-其中权重 $w_d$ 为下游目标性质对应的随机森林（Random Forest）特征重要性 `feature_importances`。筛选规则如下：
-- 仅在通过 `is_valid` 校验的候选束中选取 **WMSE 最小**的一条作为该样本的代表结构；
-- 进一步执行阈值过滤 **`wmse < wmse_target`**（默认 `wmse_target = 0.5`），丢弃描述符重构偏差过大的候选；
-- 若用户传入了 `skmodel_ckpt_dir`（`.pkl` 随机森林模型），系统还将解码后的预测描述符送入 `sk_predict()`，为输出表附加预估性质列 `pred_value`。
+随机森林的特征重要性提供权重 $w_d$。有权重时，程序屏蔽无效候选，选最小 WMSE，并检查该组存在有效束且 `wmse < wmse_target`（默认阈值 0.5）。无权重时，当前 Python 实现直接选束 0，并以组内是否至少有一个有效束决定是否保留。若束 0 无效而后续束有效，结果可能包含束 0 的无效配方。加载随机森林及其缩放器时，`sk_predict()` 还会附上代理预测 `pred_value`。[筛选分支与结果列](src/egmof/generate.py#L149-L194)
 
 ---
 
@@ -370,8 +380,8 @@ $$\text{WMSE}(x, \hat{x}) = \frac{\sum_{d=1}^{183} w_d \left(x_d - \hat{x}_d\rig
 | **主干架构** | `Unet1D`（1D 残差卷积 + `LinearAttention`/`Attention` + FiLM） | 3L Transformer Encoder + 3L Causal Transformer Decoder | 3L Pre-Norm `TransformerEncoder`（`MOFEncoder`） |
 | **输入 / 输出形状** | 输入 `[B, 1, 184]` + 条件 `[B, 1, 184]` $\to$ 噪声 `[B, 1, 184]` | 输入 `[B, 183, 1]` $\to$ 输出 `[B, T, 1885]`（$T \le 512$） | 输入 `[B, T]`（$T \le 512$）$\to$ 输出 `[B, 183]` |
 | **核心结构参数** | `in_channels=96`, `dim_mults=[1, 2]`（`bandgap` 为 `[1, 2, 4]`）, `timestep=1000`, `heads=4, dim_head=32` | `hid_dim=256`, `num_heads=8`, `ff_dim=1024`, `num_layers=3`, `dropout=0.1`, `vocab=1885` | `d_model=256`, `nhead=8`, `dim_feedforward=512`, `num_layers=3`, `activation="gelu"`, `dropout=0.1` |
-| **训练损失函数** | `F.mse_loss(pred_noise, noise)` | `F.cross_entropy(..., ignore_index=0)`（`alpha=0.1` 组合损失未在代码启用） | `F.mse_loss(y_hat, y)` |
-| **优化器与学习率** | `AdamW(lr=3e-4)`（`bandgap.yaml` 为 `1e-3`；预置 YAML 含 `warmup_step: 0.05`，源码 `configure_optimizers` 无调度器） | `AdamW(lr=1e-3)` + `get_cosine_schedule_with_warmup(warmup_steps=0.1)` | `AdamW(lr=1e-3)` + `get_cosine_schedule_with_warmup(warmup_steps=0.05)` |
+| **训练损失函数** | `F.mse_loss(pred_noise, noise)` | 非 PAD 交叉熵 + `alpha` × 结构组合惩罚（配置 `0.1`） | `F.mse_loss(y_hat, y)` |
+| **优化器与学习率** | `AdamW(lr=3e-4)`（`bandgap.yaml` 为 `1e-3`；预置 YAML 含 `warmup_step: 0.05`，源码 `configure_optimizers` 无调度器） | `AdamW(lr=1e-3)` + 余弦调度（前 10% 步数预热） | `AdamW(lr=1e-3)` + 余弦调度（前 5% 步数预热） |
 | **Batch Size / Epochs** | `batch_size=64`, `max_epochs=1000`（`2000` in base config / `500` in `bandgap.yaml`） | `batch_size=256`, `max_epochs=200` | `batch_size=256`, `max_epochs=500` |
 | **数值精度与归一化** | `precision=16`；`Scaler(mode='standard' \| 'minmax')` 对特征与目标均缩放 | FP32（DDP）；`Scaler`（`mean_all` / `std_all`）仅对 183 维描述符标准化 | FP32（DDP）；复用 `Desc2MOF` 的 `Scaler` |
 | **训练数据规模** | 下游特定性质数据集（`1k–18.463k` 或 29 类下游任务） | ~500,000 PORMAKE 理论 MOF（70% / 15% / 15% 划分） | ~500,000 PORMAKE 理论 MOF（共享预训练语料） |
@@ -414,14 +424,18 @@ $$\text{WMSE}(x, \hat{x}) = \frac{\sum_{d=1}^{183} w_d \left(x_d - \hat{x}_d\rig
 
 ## 6. 论文实验结果与全部配图逐图解读
 
+**带着问题查图**
+
+[1. 两个模型之间传递什么？](#paper-fig-1) · [2. 分布是否随目标移动？](#paper-fig-2) · [3. 训练集缩小后会怎样？](#paper-fig-3) · [4. 换性质后表现如何？](#paper-fig-4) · [5. 哪些描述符的分布发生移动？](#paper-fig-5) · [6. 加权选束带来多少收益？](#paper-fig-6) · [7. 去噪过程中什么在变化？](#paper-fig-7)
+
 ### 6.1 Fig. 2：氢吸附条件生成分布与 GCMC 原子级验证
 
 在 **18,463** 个与预训练集完全不重叠的 PORMAKE MOF 储氢基准（**77 K, 5 bar**，RASPA GCMC 模拟；训练集均值 `15.87 g/L`、标准差 `7.49 g/L`、范围 `0–37.77 g/L`）上，EGMOF 分别针对无条件生成以及 `10, 15, 20, 25, 30 g/L` 五个目标各采样 `1,000` 个结构：
 
-- **分布对齐**：无条件生成均值 `17.36 g/L`（标准差 `7.49 g/L`），与真实数据高度吻合；在 `10–30 g/L` 条件目标下，生成分布峰值随目标单调精准平移，平均峰值偏差仅 **`~2.93 g/L`**；
-- **GCMC 第一性原理验证**：从各目标中抽取的代表性晶体经独立 RASPA GCMC 模拟验证，实测吸附量几乎精确命中设定目标：
+- **吸附量分布**。无条件生成的均值为 17.36 g/L，训练集为 15.87 g/L，两者标准差均为 7.49 g/L。v3 正文在描述分布峰位置时报告平均偏差约 2.93 g/L，未给出用各组峰值独立重算该数的公式。[论文 v3 第 8 页](https://arxiv.org/pdf/2511.03122v3#page=8)
+- **一个例子能代表整组结构吗？** 在 (a) 沿横轴比较白色中位线、四分位区间与目标的位置，再读 (b) 中一个晶体的 GCMC 结果。EGMOF-Gen5 的单例绝对误差为 0.03 g/L。批次平均绝对误差需要该批每个样本的模拟值。
 
-| 展示结构编号 | 设定目标（77 K, 5 bar） | GCMC 实测 H₂ 吸附量 | 绝对偏差 |
+| 展示结构编号 | 设定目标（77 K，5 bar） | RASPA GCMC 模拟的 H₂ 吸附量 | 绝对偏差 |
 | :--- | :---: | :---: | :---: |
 | **`EGMOF-Gen1`** | Unconditional（无条件） | `16.35 g/L` | — |
 | **`EGMOF-Gen2`** | `10.00 g/L` | `9.97 g/L` | `0.03 g/L` |
@@ -431,11 +445,11 @@ $$\text{WMSE}(x, \hat{x}) = \frac{\sum_{d=1}^{183} w_d \left(x_d - \hat{x}_d\rig
 | **`EGMOF-Gen6`** | `30 g/L` | `29.98 g/L` | `0.02 g/L` |
 
 <p align="center">
-  <img src="docs/figures/fig2_h2_conditional_generation.png" alt="Figure 2: H2 吸附条件生成分布与 GCMC 验证实例" width="92%">
+  <a id="paper-fig-2" href="docs/figures/fig2_h2_conditional_generation.png"><img src="docs/figures/fig2_h2_conditional_generation.png" alt="Figure 2: H2 吸附条件生成分布与 GCMC 验证实例" width="92%"></a>
 </p>
 
 > **图 2 | 77 K、5 bar 条件下 H₂ 吸附量的条件生成结果（Fig. 2）**
-> **（a）小提琴图分布对比**：依次展示训练数据集（`Original`）、无条件生成（`Uncond`）以及目标分别为 `10, 15, 20, 25, 30 g/L` 时的条件生成 H₂ 吸附量分布（白线为中位数，内箱为 25%–75% 四分位距）。**（b）代表性生成 MOF 晶体与 GCMC 验证结果**：`EGMOF-Gen1` 至 `EGMOF-Gen6` 的三维晶体结构及其对应的目标设定与真实 GCMC 吸附量。
+> **（a）** 纵向各行对应训练集、无条件生成和五个条件目标，横轴是 H₂ 吸附量。**（b）** 六个示例报告基于力场的分子模拟值。完整流程包括组装、几何优化和吸附模拟。
 >
 > *Original Caption (Verbatim)*: "Figure 2. Conditional Generation Results for H2 Uptake at 77 K and 5 bar. (a) Violin plots comparing H2 uptake distributions for the training data, unconditional generation, and conditional generation at various target values (10 - 30 g/L). The white line within each plot represents the median, and the inner box indicates the interquartile range (IQR), spanning from the 25th to the 75th percentile. (b) Representative examples of MOF structures generated for unconditional and conditional generation. The corresponding representations of MOF tokens are provided in Table S5."
 > *Source: Han, Kang et al., Nature Communications 2026 / arXiv:2511.03122, [CC BY-NC-ND 4.0](https://creativecommons.org/licenses/by-nc-nd/4.0/).*
@@ -444,21 +458,21 @@ $$\text{WMSE}(x, \hat{x}) = \frac{\sum_{d=1}^{183} w_d \left(x_d - \hat{x}_d\rig
 
 ### 6.2 Fig. 3：小数据效率、基线对比与训练开销优势
 
-在 `1k`、`2.2k`、`5k`、`10k`、`18k`（`18,463`）五个递减训练数据规模下，EGMOF 与三大主流基线模型（**MOFDiff**、**MOFFUSION** 与遗传算法 **GA**）进行了全面对比：
+**只用一千个带性质标签的结构，哪个指标先下降？** 在 (a,b) 固定横坐标，沿同色曲线分别读有效率与命中率。有效率要求周期框架能组装且几何优化成功；对能取得性质值的候选，命中条件为预测值与目标值的差不超过训练集标准差。报告复现结果时分别给出尝试数、完成评估数、命中数。小样本规模只涉及带标签的性质训练集，Desc2MOF 已单独预训练。[v3 基准定义](https://arxiv.org/pdf/2511.03122v3#page=10)
 
 | 对比维度 | EGMOF（本文） | 对比基线（MOFDiff / MOFFUSION / GA） | 核心结论 |
 | :--- | :---: | :---: | :--- |
-| **结构有效率（Validity）** | 平均 **94%**（1k 时即超 90%） | GA ~63–71%，MOFFUSION ~50–58%，MOFDiff < 10% | 相比最优基线提升高达 **+39%** |
-| **条件命中率（Hit Rate, $\varepsilon=1\sigma$）** | 平均 **91%**（1k 时约 89%） | 随数据量减至 1k 时，GA/MOFDiff 跌至 ~50%，MOFFUSION 仅 ~47% | 相比最优基线提升高达 **+29%** |
-| **单 Epoch 训练时间** | 仅训练轻量 `Prop2Desc`（~29 s/epoch） | MOFDiff（~61 s/epoch），MOFFUSION（~164 s/epoch） | 训练耗时降低 **53%** |
-| **训练显存占用（GiB）** | 约 **3.2 GiB** | MOFFUSION（~17.3 GiB），MOFDiff（~27.5 GiB） | 显存占用降低 **82%** |
+| **结构有效率（Validity）** | v3 平均约 **94%** | GA 约 63–71%，MOFFUSION 约 50–58%，MOFDiff 在 10% 以下 | (a) 给出各样本规模的比较 |
+| **条件命中率（Hit Rate）** | v3 平均约 **91%** | 随训练规模增长，GA 上升至约 84% | (b) 的窗口半宽为 1 个训练集标准差 |
+| **单 epoch 耗时** | 约 29 秒 | MOFDiff 约 61 秒，MOFFUSION 约 165 秒 | (c) 是任务训练成本，未计通用预训练 |
+| **训练显存** | 约 3.2 GiB | MOFFUSION 约 17.3 GiB，MOFDiff 约 27.5 GiB | (d) 为论文配置下的读图近似 |
 
 <p align="center">
-  <img src="docs/figures/fig3_benchmark_comparison.png" alt="Figure 3: EGMOF 与现有基线模型在不同数据量下的性能与计算开销对比" width="90%">
+  <a id="paper-fig-3" href="docs/figures/fig3_benchmark_comparison.png"><img src="docs/figures/fig3_benchmark_comparison.png" alt="Figure 3: EGMOF 与现有基线模型在不同数据量下的性能与计算开销对比" width="90%"></a>
 </p>
 
 > **图 3 | EGMOF 与现有生成模型（MOFDiff、MOFFUSION、GA）的性能及计算效率对比（Fig. 3）**
-> **（a）结构有效率（Validity）** 与 **（b）条件命中率（Hit Rate, $\varepsilon = 1\sigma$）** 随训练样本规模（`1k` 至 `18k`）的变化曲线；命中率定义为生成结构的性质落在目标值 $\pm 1\sigma$ 范围内的比例。**（c）单 Epoch 训练时间（秒）** 与 **（d）训练显存占用（GiB）** 对比，直观体现模块化复用带来的 53% 耗时降幅与 82% 显存降幅。
+> **（a,b）** 横轴为带标签训练集规模。**（c,d）** 柱高分别表示每轮训练时间和训练显存，仅展示三个神经网络模型。
 >
 > *Original Caption (Verbatim)*: "Figure 3. Performance and Computational Efficiency Comparison of EGMOF Against Existing Generative Models (MOFDiff, MOFFUSION, and GA). (a) Validity and (b) Hit rate (ε = 1σ) measured against varying training dataset sizes (1k - 18k). Hit ratio (ε = 1σ) is defined as the proportion of generated structures whose properties fall within one standard deviation of the target proeprty (c) Training Time per Epoch and (d) Training Memory Usage (GiB) for each model, highlighting EGMOF's superior performance and computational efficiency."
 > *Source: Han, Kang et al., Nature Communications 2026 / arXiv:2511.03122, [CC BY-NC-ND 4.0](https://creativecommons.org/licenses/by-nc-nd/4.0/).*
@@ -469,7 +483,7 @@ $$\text{WMSE}(x, \hat{x}) = \frac{\sum_{d=1}^{183} w_d \left(x_d - \hat{x}_d\rig
 
 作者将冻结的预训练 `Desc2MOF` 与 `MOF2Desc` 迁移至横跨 **5 大来源库** 的 **29 类多样化性质数据集**（每项性质均在 $\mu$ 与 $\mu \pm \sigma$ 三个目标点评估）：
 
-- **整体泛化指标**：跨 29 项性质的平均结构有效率达 **87%**（所有单项任务均 **>62%**，hMOF 与 PORMAKE 上均值 **>90%**），平均条件命中率达 **83%**（$\varepsilon = 1\sigma$）；
+- **跨任务平均值**。v3 报告的平均有效率为 **87%**，平均命中率为 **83%**。每个数据集先对三个目标求平均，生成结构的性质主要由微调后的 PMTransformer 评估，部分吸附任务另用 RASPA 验证。[v3 跨数据库评估](https://arxiv.org/pdf/2511.03122v3#page=12)
 - **各数据源库构成**：
   - **PORMAKE**（2 项）：H₂ 吸附（77 K, 1 bar）、H₂ 扩散系数（77 K）；
   - **hMOF**（16 项，引自 137,652 结构库）：CO₂（298 K, 0.5/2.5 bar）、H₂（77 K, 2/100 bar）、Kr（Fig. 4a 标注为 283 K，仓库对应配置文件命名为 `Krypton_273_*.yaml`，1/5/10 bar）、Xe（273 K, 1/5/10 bar）、CH₄（298 K, 0.5/0.9/2.5/4.5/35 bar）、N₂（298 K, 0.9 bar）；
@@ -477,14 +491,14 @@ $$\text{WMSE}(x, \hat{x}) = \frac{\sum_{d=1}^{183} w_d \left(x_d - \hat{x}_d\rig
   - **QMOF**（3 项，引自 20,373 量子化学晶体库）：带隙（Bandgap）、导带底（CBM）、价带顶（VBM）；
   - **Text-mined DB**（2 项实验文本挖掘性质）：实验密度（Experimental density）、热稳定性（Thermal stability）。
 - **QMOF 带隙专项突破**：MOFFUSION 与 GA 受限于固定 PORMAKE 预定义积木库而无法处理 QMOF 带隙生成；MOFDiff 因结构过滤丢弃了 **>65%** 的数据（最终有效率仅 `29%`、命中率 `64%`）；而 **EGMOF 成功利用了 85% 的数据，取得 73% 有效率与 78% 命中率**；
-- **全新可合成构筑单元发现**：跨 29 个任务累计生成 **120 个**同时通过 `MOFChecker + MOSAEC` 严格化学校验的新颖 MOF（其中 10 个来自 H₂ 基准），包含 **20 个全新有机节点**与 **63 个全新有机边**，且合成复杂度评分全部满足 **`SCScore < 4`**。
+- **哪些新结构通过了计算筛选？** 在跨数据集研究中，作者报告 120 个含新构筑块且通过 MOFChecker 和 MOSAEC 的结构；H₂ 基准另列 10 个示例。作者还统计了 20 个新有机节点、63 个新有机边，并用 SCScore 评价其合成复杂度。实际合成仍需实验验证。
 
 <p align="center">
-  <img src="docs/figures/fig4_diverse_databases.png" alt="Figure 4: EGMOF 在 5 大数据库 29 类多样化性质上的泛化表现" width="90%">
+  <a id="paper-fig-4" href="docs/figures/fig4_diverse_databases.png"><img src="docs/figures/fig4_diverse_databases.png" alt="Figure 4: EGMOF 在 5 大数据库 29 类多样化性质上的泛化表现" width="90%"></a>
 </p>
 
 > **图 4 | EGMOF 在跨数据库多样化性质上的条件生成表现（Fig. 4）**
-> **（a）29 项性质的条件命中率（$\varepsilon = 1\sigma$）柱状图**：覆盖 PORMAKE、hMOF、CoREMOF、QMOF 与文本挖掘数据库，整体平均命中率达 **83%**。**（b）生成模型命中率与预测模型（随机森林）拟合优度 $R^2$ 的相关性散点图**：呈现显著正相关（虚线为回归趋势线，阴影为 $\pm 1\sigma$ 区间）。**（c）各来源数据库的平均结构有效率及 95% 置信区间误差棒**（总体平均 **87%**）。
+> **（a）** 先按颜色定位数据库，再按柱上的气体、温度和压力读取任务。**（b）** 横轴是随机森林性质预测的 $R^2$，纵轴是模型命中率，虚线表示跨任务趋势。**（c）** 每根柱为一个数据源的平均有效率，误差棒是该均值的 95% 置信区间。
 >
 > *Original Caption (Verbatim)*: "Figure 4. Performance of the EGMOF’s model Conditional Generation Across Diverse Databases. (a) Hit Rate comparison across 29 diverse properties, showing broad applicability. Hit ratio (ε = 1σ) is defined as the proportion of generated structures whose properties fall within one standard deviation of the target proeprty. (b) Correlation between the Hit Rate of the EGMOF generative model and R2 score of the prediction model (Random Forest). The dashed line represents the trend line, and the shaded gray region indicates the area within one standard deviation of the trend. (c) Average Validity of generated structures for each source database: PORMAKE, hMOF, CoREMOF, QMOF, and Text-mined datasets. The error bars indicate the 95% confidence interval (CI) of the mean validity."
 > *Source: Han, Kang et al., Nature Communications 2026 / arXiv:2511.03122, [CC BY-NC-ND 4.0](https://creativecommons.org/licenses/by-nc-nd/4.0/).*
@@ -493,17 +507,17 @@ $$\text{WMSE}(x, \hat{x}) = \frac{\sum_{d=1}^{183} w_d \left(x_d - \hat{x}_d\rig
 
 ### 6.4 Fig. 5：描述符分布偏移与特征重要性–EMD 关联规律
 
-通过对比宏观物理吸附性质（**H₂ 吸附**）与电子结构性质（**QMOF 带隙**）的生成描述符分布，论文揭示了 `Prop2Desc` 自动习得的清晰物理直觉：
+**改变条件目标时，哪些描述符随之改变？** 先在 (a,b) 的同一行比较三组分布，再到 (c,d) 查看相关特征的重要性（对数横轴）和分布移动的 EMD（纵轴）。EMD 衡量分布距离，移动方向需要从上方分布图读取。
 
-- **H₂ 吸附（10, 20, 30 g/L）**：孔隙率 `Void Fraction`（`vf`）随着目标提升从 `0.7–0.8` 急剧收缩至 `0.2–0.4`（高体积储氢密度需要适度密实且高比表面积的骨架），而金属中心电负性 RAC `mc-chi-0-all` 分布几乎保持不变；在重要性–EMD 平面中，**Region 1**（高特征重要性 `> 10⁻²` 且高推土机距离 `EMD > 0.7`）精确锁定了 `Surface Area` 与 `Void Fraction`，其余几何描述符落在 **Region 2**（低直接重要性但高分布偏移 `EMD > 0.7`）。
+- **H₂ 吸附（10、20、30 g/L）**。目标升高时，生成样本的孔隙率分布中心约从 0.7 降至 0.3，金属中心电负性 RAC `mc-chi-0-all` 的变化较小。(c) 的 Region 1 包含 `sa` 和 `vf`。对特征分布的观察依赖此任务的温压、体积单位与训练集。
 - **带隙（0.96, 2.11, 3.25 eV）**：`Void Fraction` 高度聚集在 `0` 附近且随目标变化甚微，而金属中心化学特征 `mc-chi-0-all` 随带隙增大明显下移；**Region 1**（`Importance > 10⁻²`, `EMD > 0.4`）被金属中心电子局域描述符 **`mc-chi-0-all`、`mc-Z-0-all` 与 `D_mc-chi-1-all`** 占据。
 
 <p align="center">
-  <img src="docs/figures/fig5_descriptor_distributions_emd.png" alt="Figure 5: H2 吸附与带隙的描述符分布及特征重要性-EMD 关系" width="90%">
+  <a id="paper-fig-5" href="docs/figures/fig5_descriptor_distributions_emd.png"><img src="docs/figures/fig5_descriptor_distributions_emd.png" alt="Figure 5: H2 吸附与带隙的描述符分布及特征重要性-EMD 关系" width="90%"></a>
 </p>
 
 > **图 5 | H₂ 吸附与带隙任务中的描述符分布偏移及其与特征重要性的关系（Fig. 5）**
-> `Void Fraction` 与 `mc-chi-0-all` 在 **（a）H₂ 吸附（10, 20, 30 g/L）** 与 **（b）带隙（$\mu-\sigma, \mu, \mu+\sigma$，即 0.96, 2.11, 3.25 eV）** 不同目标下的小提琴分布对比。**（c）H₂ 吸附** 与 **（d）带隙** 任务的随机森林特征重要性 vs. 推土机距离（EMD）二维象限图：Region 1 对应高特征重要性与高 EMD 的核心调控描述符，Region 2 对应低直接重要性但存在显著协同分布偏移（高 EMD）的描述符。
+> **（a,b）** 比较氢吸附与带隙目标下的孔隙率和金属中心 RAC。**（c,d）** Region 1 中的特征兼有高重要性和较大 EMD；Region 2 中部分特征与重要特征相关，也出现较大移动。检验其中的因果关系需要控制其他变量。
 >
 > *Original Caption (Verbatim)*: "Figure 5 Descriptor distributions and their relationship to feature importance for H2 uptake and bandgap. Distributions of void fraction and mc-chi-0-all for (a) H2 uptake (10, 20, and 30 g/L) and (b) bandgap at different target values (mean-std, mean, mean+std). Feature importance versus Earth Mover’s Distance (EMD) for (c) H₂ uptake and (d) bandgap. Region 1 denotes descriptors with both high feature importance and high EMD values, while Region 2 denotes descriptors with low feature importance but high EMD values."
 > *Source: Han, Kang et al., Nature Communications 2026 / arXiv:2511.03122, [CC BY-NC-ND 4.0](https://creativecommons.org/licenses/by-nc-nd/4.0/).*
@@ -512,14 +526,14 @@ $$\text{WMSE}(x, \hat{x}) = \frac{\sum_{d=1}^{183} w_d \left(x_d - \hat{x}_d\rig
 
 ### 6.5 Fig. 6：WMSE 引导解码策略消融对比
 
-论文对比了最优基线（GA）、无引导 `Desc2MOF` 解码（Unguided）、等权重描述符距离引导（Distance）以及基于随机森林特征重要性加权的 **WMSE 引导解码（Weighted Distance, `beam_width=5`, `wmse_target=0.5`）**。结果表明，引入加权 WMSE 引导后，条件命中率（$\varepsilon = 1\sigma$）相比无引导版本净提升 **`+5.44%`**，有效抑制了高冗余低重要性维度对结构选择的干扰。
+**如何从五条候选序列选出一个结构？** (a) 中的权重来自随机森林在该任务上的特征重要性。实现先解码候选，再用 MOF2Desc 回推描述符，在通过语法检查的候选中选 WMSE 最小者；启用加权筛选时还要求分数低于阈值。论文采用五个候选、阈值 0.5。[候选筛选源码](src/egmof/generate.py)
 
 <p align="center">
-  <img src="docs/figures/fig6_guided_decoding.png" alt="Figure 6: WMSE 引导解码策略原理及命中率提升" width="92%">
+  <a id="paper-fig-6" href="docs/figures/fig6_guided_decoding.png"><img src="docs/figures/fig6_guided_decoding.png" alt="Figure 6: WMSE 引导解码策略原理及命中率提升" width="92%"></a>
 </p>
 
 > **图 6 | EGMOF 引导解码策略及其对命中率的影响（Fig. 6）**
-> **（a）`Desc2MOF` 引导解码原理示意图**：在集束搜索产生多个候选 Token 序列后，利用 `MOF2Desc` 预测候选结构对应的预期描述符，并以随机森林特征重要性作为权重计算加权描述符距离（WMSE），据此选出最契合核心构效特征的 MOF 候选。**（b）不同解码策略命中率（$\varepsilon = 1\sigma$）对比**：加权距离引导（Weighted Distance）显著优于 GA 基线、无引导解码与等权距离引导，相对无引导提升 **+5.44%**。
+> **（b）** GA、无引导、等权距离和加权距离对应四根柱。纵轴从 50% 起，比较时读取实际刻度。论文报告加权策略相对无引导的命中率提升为 5.44%；误差棒提示单看柱高无法判断差异的统计显著性。
 >
 > *Original Caption (Verbatim)*: "Figure 6 Guided decoding strategy and its impact on hit ratio in EGMOF. (a) Schematic illustration of guided decoding in Desc2MOF, where feature importance is used as weights in the weighted descriptor distance during MOF token generation. More information about the decoding strategy can be found in the Methods section. (b) Comparison of hit ratio with and without guided decoding, showing improved performance with guidance. Hit ratio (ε = 1σ) is defined as the proportion of generated structures whose properties fall within one standard deviation of the target property."
 > *Source: Han, Kang et al., Nature Communications 2026 / arXiv:2511.03122, [CC BY-NC-ND 4.0](https://creativecommons.org/licenses/by-nc-nd/4.0/).*
@@ -528,17 +542,17 @@ $$\text{WMSE}(x, \hat{x}) = \frac{\sum_{d=1}^{183} w_d \left(x_d - \hat{x}_d\rig
 
 ### 6.6 Fig. 7：扩散去噪轨迹可视化与结构演化收敛过程
 
-为了打开模型可解释性黑箱，作者追踪了目标设为 **`30.00 g/L`** 时从纯噪声 $t = 1000$ 到最终收敛 $t = 0$ 的 9 个关键时间步快照 `(1000, 422, 177, 75, 31, 13, 5, 2, 0)`：
+**图中的“时间”是什么？** 横坐标是从噪声走向描述符的逆扩散步数。各步解码出的晶体是对应描述符的候选，可以拥有不同拓扑和构筑块。原子没有沿这些画面做分子动力学运动。
 
-- **描述符空间轨迹**：轨迹从远离目标区的位置出发，沿着高相关性描述符（孔隙率 `VF` 与比表面积 `SA`）流形逐步逼近训练集中 `29.8 < x < 30.2 g/L` 的真实目标簇（最终稳定在 `VF ≈ 0.28`, `SA ≈ 2600 m²/cm³` 附近）；
-- **3D 晶体的逐步演化与收敛**：每个时间步的去噪描述符被送入 `Desc2MOF` 解码出即时 MOF 结构，其吸附量演化为：`1000: 16.78 g/L` $\to$ `422: 22.25 g/L` $\to$ `177: 34.71 g/L` $\to$ `75: 28.14 g/L` $\to$ `31: 26.65 g/L` $\to$ `13: 25.31 g/L` $\to$ `5: 28.65 g/L` $\to$ `2: 28.65 g/L` $\to$ `0: 28.65 g/L`；从 $t=5$ 起晶体结构与性能完全稳定，最终绝对误差 MAE 降至 **`1.35 g/L`**，加权描述符距离从初始约 `0.30` 收敛至 **`<0.02`**。
+- **描述符空间轨迹**。(a) 横轴为孔隙率，纵轴为单位晶体体积的可及表面积（m²/cm³）。灰点为训练集，红点为其中吸附量接近 30 g/L 的样本。经过早期波动，轨迹在训练数据覆盖的区域内趋于稳定。
+- **一次 30 g/L 条件采样**。(c) 标注的吸附量依次为 16.78、22.25、34.71、28.14、26.65、25.31、28.65、28.65、28.65 g/L。最后一个候选与目标相差 **1.35 g/L**；从 75 步到 13 步的中途回升也清楚地出现在 (d) 的误差柱中。
 
 <p align="center">
-  <img src="docs/figures/fig7_denoising_trajectory.png" alt="Figure 7: H2 吸附条件生成去噪轨迹与晶体结构演化过程" width="90%">
+  <a id="paper-fig-7" href="docs/figures/fig7_denoising_trajectory.png"><img src="docs/figures/fig7_denoising_trajectory.png" alt="Figure 7: H2 吸附条件生成去噪轨迹与晶体结构演化过程" width="90%"></a>
 </p>
 
 > **图 7 | H₂ 吸附（77 K, 5 bar）条件生成去噪轨迹与结构演化可视化（Fig. 7）**
-> **（a）** 目标 `30.00 g/L` 采样轨迹在两大核心描述符（`VF` 与 `SA [m²/cm³]`）空间向真实高目标数据簇（`29.8 < x < 30.2`）收敛的路径；**（b）** 多个目标值（`10, 15, 20, 25, 30 g/L`）沿去噪步数的 H₂ 吸附量收敛曲线；**（c）** 目标 `30.00 g/L` 在时间步 `(1000 → 0)` 处的代表性 MOF 晶体形态与吸附量演化；**（d）** 吸附量平均绝对误差（MAE, g/L）与 **（e）** 加权描述符距离随去噪步数的单调收敛。
+> **（b）** 不同颜色为不同条件目标下的性质预测。**（c–e）** 同一个目标下，对齐每个时间步的结构、吸附量误差和加权描述符距离。两个误差的单位和物理意义各异。
 >
 > *Original Caption (Verbatim)*: "Figure 7 Visualization of the Conditional Generation Process for H2 Uptake (77 K, 5 bar). (a) Trajectory and stabilization of the MOF in the Top two descriptor VF and SA space. (b) Convergence of H2 uptake values over denoising timesteps. (c) MOF structure evolution with (d) uptake error (mean absolute error, g/L) and (e) Weighted descriptor distance. Details of the weighted descriptor distance are provided in Method section. The corresponding representations of MOF Tokens are provided in Table S16."
 > *Source: Han, Kang et al., Nature Communications 2026 / arXiv:2511.03122, [CC BY-NC-ND 4.0](https://creativecommons.org/licenses/by-nc-nd/4.0/).*
@@ -548,7 +562,7 @@ $$\text{WMSE}(x, \hat{x}) = \frac{\sum_{d=1}^{183} w_d \left(x_d - \hat{x}_d\rig
 ### 6.7 论文指出的四大局限性与未来展望
 
 1. **极值边界外推受限**：当条件目标设定在训练分布最极端边界（如 `0 g/L` 或 `37.77 g/L`）时，生成分布虽会明显向极值偏移，但难以稳定精确命中边界值本身；
-2. **受限于「描述符–性质」构效表征能力**：如图 4b 所示，条件生成命中率与随机森林由 183 维描述符拟合目标性质的 $R^2$ 呈正相关；若某一物理性质无法被 RAC 与 Zeo++ 几何特征有效刻画，生成效果将随之下降；
+2. **描述符的信息量**。图 4b 中，随机森林从 183 维描述符预测性质的 $R^2$ 与命中率呈正相关。特定任务中的表现还取决于数据覆盖范围和代理评估误差。
 3. **理论假设库与实验晶体间的域差距（Domain Gap）**：`Desc2MOF` 仅在理论构建的 PORMAKE MOF 语料上预训练，其描述符流形与 CoRE MOF、QMOF 及文本挖掘实验晶体库存在一定分布偏移，导致实验数据集上的整体有效率相对偏低；
 4. **实验条件范围与代理模型评估限制**：文本挖掘数据集仅筛选了对合成与测试条件波动不敏感的性质；29 类数据集的大规模评估主要依赖 `PMTransformer` 代理模型（辅以部分样本的 GCMC 验证）。作者指出，未来可将此「描述符介导的模块化混合架构」拓展至其他可描述符化的材料体系（如 COFs、沸石、聚合物等），实现通用、低数据依赖的材料逆向设计。
 
@@ -817,6 +831,8 @@ egmof.generate(
 ---
 
 ## 8. 项目目录结构与模块职责导图
+
+[查看逐文件树、Python ↔ ONNX ↔ Rust 边界和验证入口](docs/ARCHITECTURE.md) · [网站阅读版](https://felixjiashengfu.github.io/EGMOF/read/ARCHITECTURE.html)
 
 ```text
 EGMOF/

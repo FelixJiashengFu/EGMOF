@@ -10,6 +10,14 @@
 
 EGMOF is a PyTorch Lightning-based hybrid Diffusion–Transformer framework for the inverse design of Metal-Organic Frameworks (MOFs). Instead of learning a direct, data-hungry mapping from target properties to 3D crystal coordinates, EGMOF bridges property space and structural space through a universal **183-dimensional physicochemical and geometric descriptor vector**, enabling rapid task adaptation with as few as **1,000 labeled MOFs**.
 
+[**Open the interactive field guide**](https://felixjiashengfu.github.io/EGMOF/) · [Mathematical derivations](docs/guide/model-derivations_en.md) · [Crystal chemistry & adsorption](docs/guide/structure-and-adsorption_en.md) · [Complete repository tree](docs/ARCHITECTURE.md)
+
+<p align="center">
+  <a id="paper-fig-1" href="docs/figures/fig1_framework.png"><img src="docs/figures/fig1_framework.png" alt="Figure 1: EGMOF Framework and Architecture" width="90%" /></a>
+</p>
+
+**Read Figure 1 from left to right.** A hydrogen uptake target fixes the condition for sampling. The diffusion model proposes a descriptor vector, and the Transformer can decode several crystal recipes from that same vector. Follow one **25 g/L** example through the [model calculations](docs/guide/model-derivations_en.md), then check what a property claim requires in the [adsorption chapter](docs/guide/structure-and-adsorption_en.md). Figure 1 and the six results figures follow Han, Kang *et al.*, [arXiv v3](https://arxiv.org/abs/2511.03122v3), [CC BY-NC-ND 4.0](https://creativecommons.org/licenses/by-nc-nd/4.0/).
+
 > 📚 **Study guide**: [`docs/guide/`](docs/guide/README.md) walks through EGMOF in 7 bilingual chapters (chemistry, machine learning, engineering), maps every concept to a specific textbook chapter ([textbook map](docs/guide/TEXTBOOKS.md)), and includes derivations, worked examples and exercises. This README says *what*; the guide says *why* and *how to check it*.
 >
 > 🦀 **Rust inference engine**: [`egmof-rs/`](egmof-rs/README.md) exports the three networks to ONNX, re-implements sampling, beam search, grammar validation and selection in Rust, and checks them token for token against golden files produced by the original Python code ([Chapter 7](docs/guide/en/07-rust-engine.md)).
@@ -70,9 +78,7 @@ EGMOF is a PyTorch Lightning-based hybrid Diffusion–Transformer framework for 
 - **Pretrain Once, Adapt Everywhere**: `Desc2MOF` and `MOF2Desc` learn a task-agnostic bidirectional mapping between structures and 183-D descriptors on **~500,000** hypothetical PORMAKE MOFs. Adapting to a new target property only requires training the lightweight 1D diffusion model `Prop2Desc`, cutting training time per epoch by **53%** and GPU memory consumption by **82%**.
 - **Small-Data Robustness & Novel Chemistry**: Maintains strong validity and hit rates down to **1,000 samples**, and introduces a **30-token SELFIES vocabulary with `[Lr]` connection placeholders** so `Desc2MOF` can invent previously unseen organic nodes and linkers beyond the PORMAKE library.
 
-<p align="center">
-  <img src="docs/figures/fig1_framework.png" alt="Figure 1: EGMOF Framework and Architecture" width="90%" />
-</p>
+[Open Figure 1 at full size](docs/figures/fig1_framework.png)
 
 > **Figure 1.** *Schematic Illustration of the Efficient Generation Model for MOFs (EGMOF) and its Architecture. (a) Conceptualization of the descriptor-based inverse design process. (b) Detailed architecture showing the Prop2Desc diffusion model generating the descriptor and the Desc2MOF transformer predicting the MOF structure. The symbol “Ⓒ” denotes concatenate operation.*
 > — Source: Han, Kang et al., *Nature Communications* 2026 / [arXiv:2511.03122](https://arxiv.org/abs/2511.03122), [CC BY-NC-ND 4.0](https://creativecommons.org/licenses/by-nc-nd/4.0/).
@@ -87,26 +93,27 @@ The top-level [`EGMOF`](src/egmof/egmof.py) orchestrator and [`generate.py`](src
 flowchart LR
     P["Target Property<br/>(numeric / binary / class / null)"] --> P2D["Prop2Desc (Unet1D)<br/>1D Conditional DDPM (T=1000)"]
     P2D -->|"Sample & inverse-scale<br/>[B, 183] descriptors"| D2M["Desc2MOF (Seq2Seq Transformer)<br/>generate_beam(beam_width=topk)"]
-    D2M -->|"Candidate token sequences<br/>[B, topk, 512]"| VAL{"is_valid 4-Step Check<br/>(Topo / CN / SELFIES)"}
-    VAL -->|"Valid beams"| M2D["MOF2Desc (MOFEncoder)<br/>Predict [B*topk, 183]"]
-    M2D -->|"Normalized WMSE<br/>Filter wmse < 0.5"| SEL["Select Min-WMSE Beam<br/>(+ optional RF pred_value)"]
+    D2M -->|"[B, topk, 512]"| VAL["is_valid grammar mask"]
+    D2M -->|"All candidates"| M2D["MOF2Desc predicts [B*topk, 183]"]
+    VAL --> SEL["Weighted path: minimum valid WMSE and cutoff<br/>Unweighted path: see tensor trace below"]
+    M2D --> SEL
     SEL -->|"build_cif=True"| BB["selfies2bb / make_bbs<br/>RDKit ETKDGv3 + xTB -> .xyz"]
     BB --> CIF["PORMAKE 3D Assembly<br/>(build_MOFs.py -> .cif)"]
-    VAL -->|"Invalid beams"| DROP["Rejected (masked out)"]
 ```
 
 ### Exact Tensor Shape Trace (`EGMOF.generate`)
 
-1. **`Prop2Desc.sample(num_samples=B, target=target_value)`** ([`egmof.py`](src/egmof/egmof.py#L438-L443)):
-   - Scales scalar `target` via `Scaler.encode_target`, samples Gaussian noise $x_T \sim \mathcal{N}(0, I)$ in padded `[B, 1, 184]` space, runs 1,000 reverse DDPM steps, slices `[:, :, :183]`, and inverse-scales via `Scaler.decode()` $\rightarrow$ `[B, 183]`.
+1. **`Prop2Desc.sample(num_samples=B, target=target_value)`** ([`egmof.py`](src/egmof/egmof.py#L491-L496)):
+   - Scales scalar `target` via `Scaler.encode_target`, samples Gaussian noise $x_T \sim \mathcal{N}(0, I)$ in padded `[B, 1, 184]` space, runs 1,000 reverse DDPM steps, slices `[:, :, :183]`, and inverse-scales via `Scaler.decode()`. The caller squeezes the singleton channel to get `[B, 183]`.
 2. **`run_desc2mof(...)`** ([`generate.py`](src/egmof/generate.py#L45-L87)):
    - Wraps `[B, 183]` in `MOFGenDataset` (normalizing with `desc2mof` `mean_all.csv`/`std_all.csv` and unsqueezing to `[B, 183, 1]`).
    - Runs `Desc2MOF.model.generate_beam(..., beam_width=topk, temperature=temperature)` $\rightarrow$ `preds [B, topk, 512]`, reshaped into `B * topk` candidate sequences (`all_output`) and decoded via `decode_token2mof` into MOF name strings (`mof_names`).
 3. **`run_mof2desc_and_select(...)`** ([`generate.py`](src/egmof/generate.py#L90-L194)):
    - Validates all `B * topk` sequences via `is_valid(all_output, SEP_TOKEN_ID=3)`.
    - Evaluates sequences with `Desc2MOFOutputDataset` (`[B * topk, 512]`, stripping `PAD`/`SOS`/`EOS` before re-padding) through `MOF2Desc` $\rightarrow$ predicted normalized descriptors `[B * topk, 183]`.
-   - Computes feature-importance-weighted MSE (`cal_wmse`) against scaled target descriptors, picks the lowest-WMSE valid beam per sample, retains candidates satisfying `wmse < wmse_target` (default `0.5`), and optionally computes `pred_value` via `sk_predict`.
-   - Returns a Pandas `DataFrame` (`filename`, `wmse`, optional `pred_value`, and optional 183 decoded descriptor columns if `return_descriptor=True`).
+   - With weights available, computes feature-importance-weighted MSE (`cal_wmse`) against scaled target descriptors, picks the lowest-WMSE valid beam per sample, retains candidates satisfying `wmse < wmse_target` (default `0.5`), and optionally computes `pred_value` via `sk_predict`.
+   - Returns a Pandas `DataFrame` (`filename`, `wmse` when weights are available, optional `pred_value`, and optional 183 decoded descriptor columns if `return_descriptor=True`).
+   - Without weights, Python selects beam 0 and retains the group if any beam is valid. If a later beam passes, an invalid first beam can therefore be returned.
 4. **3D Materialization (`build_cif=True`)** ([`egmof.py`](src/egmof/egmof.py#L550-L620)):
    - Detects any token containing `[Lr]`, builds `.xyz` via `make_bb`, resolves `topology+node+edge` with `name_to_mof`, enforces cell/atom/metal validity checks, and populates the `cif` column.
 
@@ -147,6 +154,14 @@ Computed with a probe radius of **`1.2 Å`** (`-ha` high-accuracy mode) by [`src
 
 ---
 
+### Read two pore diameters from a real crystal
+
+Two rows in the bundled Zeo++ output have almost the same largest included sphere. In `ecf+N331+Custom_E30` it is **17.61 Å** and in `srs+N298+E0` it is **17.63 Å**. Follow the two rows across the chart: the largest sphere that can traverse a periodic path measures **9.15 Å** in the first framework and **16.43 Å** in the second. A cavity can accommodate a large guest even when a narrower window limits access.
+
+![Free and included sphere diameters for eight repository CIF examples, sorted by free diameter](docs/illustrations/pore-windows.png)
+
+Each pair comes from one bundled `.res` file. Read the circle against the free-sphere diameter and the diamond against the included-sphere diameter. Together they describe geometric access. To predict equilibrium loading, specify the gas, temperature, fugacity and host–guest interactions. [Raw Zeo++ output](src/egmof/descriptors/cif_opt) · [Plot script](docs/illustrations/plot_pore_windows.py) · [From crystal volume to H₂ uptake](docs/guide/structure-and-adsorption_en.md)
+
 ## 4. Deep Code-Level Model Anatomy
 
 ### 4.1 Prop2Desc: 1D Conditional DDPM
@@ -161,7 +176,7 @@ Implemented in [`src/egmof/prop2desc/model.py`](src/egmof/prop2desc/model.py), [
   $$q(X_t \mid X_0) = \mathcal{N}\left(\sqrt{\bar{\alpha}_t}\, X_0,\; (1-\bar{\alpha}_t)I\right), \quad x_t = \sqrt{\bar{\alpha}_t}\, x_0 + \sqrt{1 - \bar{\alpha}_t}\,\epsilon, \quad \bar{\alpha}_t = \prod_{s=1}^t (1-\beta_s)$$
 - **Reverse Denoising & Training Objective**:
   $$p_\theta(X_{0:T}) = p(X_T)\prod_{t=1}^T p_\theta(X_{t-1} \mid X_t), \quad p_\theta(X_{t-1} \mid X_t) = \mathcal{N}\left(\mu_\theta(X_t, t, c),\; \sigma_t^2 I\right)$$
-  The variational bound simplifies to noise-prediction MSE: `F.mse_loss(pred_noise, noise)` with $t \sim \mathcal{U}\{1, \dots, 1000\}$ (`uniform_sample_t`).
+  The implementation uses the simplified DDPM objective, an unweighted noise-prediction MSE: `F.mse_loss(pred_noise, noise)` with $t \sim \mathcal{U}\{1, \dots, 1000\}$ (`uniform_sample_t`).
 - **Reverse Sampling Step (`Prop2Desc.sample`)**: Iterating $t = 1000, \dots, 1$ with $z \sim \mathcal{N}(0, I)$:
   $$\mu_\theta(x_t, t, c) = \frac{1}{\sqrt{\alpha_t}}\left(x_t - \frac{1-\alpha_t}{\sqrt{1-\bar{\alpha}_t}}\,\epsilon_\theta(x_t, t, c)\right), \quad x_{t-1} = \mu_\theta(x_t, t, c) + \sigma_t z, \quad \tilde{\beta}_t = \sigma_t^2 = \beta_t \frac{1-\bar{\alpha}_{t-1}}{1-\bar{\alpha}_t}$$
 
@@ -170,7 +185,7 @@ Implemented in [`src/egmof/prop2desc/model.py`](src/egmof/prop2desc/model.py), [
 `BetaScheduler._get_betas()` prepends a `0.0` at index `0` (`torch.cat([torch.zeros([1]), betas], dim=0)`), creating a length `T + 1 = 1001` buffer where index `0` corresponds to $\beta_0 = 0, \alpha_0 = 1, \bar{\alpha}_0 = 1, \sigma_0 = 0$, and active diffusion steps run over `1..T`:
 
 - **`linear` (default in `BetaScheduler` and `Prop2Desc`)**: `torch.linspace(beta_start=0.0001, beta_end=0.02, T)`.
-- **`cosine` (Nichol & Dhariwal, $s = 0.008$)**: $\bar{\alpha}_t = \cos^2\left(\frac{t/T + s}{1 + s}\cdot \frac{\pi}{2}\right) / \bar{\alpha}_0$, $\beta_t = \text{clip}\left(1 - \frac{\bar{\alpha}_t}{\bar{\alpha}_{t-1}},\, 0.0001,\, 0.9999\right)$.
+- **`cosine` (Nichol & Dhariwal, $s = 0.008$)**: $f(t)=\cos^2\!\left(\frac{t/T+s}{1+s}\frac{\pi}{2}\right)$, $\beta_t = \text{clip}\left(1 - \frac{f(t)}{f(t-1)},\, 0.0001,\, 0.9999\right)$.
 
 #### `Unet1D` Layer-by-Layer Tensor Pipeline (`dim=183, in_channels=96, dim_mults=[1, 2], condition='numeric'`)
 
@@ -186,7 +201,7 @@ Implemented in [`src/egmof/prop2desc/model.py`](src/egmof/prop2desc/model.py), [
 | **Up Stage 0** (`ups[0]: 192→96`) | Pop & concat skips twice (`192+96=288` $\rightarrow$ `ResnetBlock(288, 192)`), `Residual(PreNorm(LinearAttention(192)))`, `Upsample(scale_factor=2, mode='nearest') + Conv1d(192, 96, k=3, p=1)` | `[B, 96, 184]` |
 | **Up Stage 1** (`ups[1]: 96→96`) | Pop & concat skips twice (`96+96=192` $\rightarrow$ `ResnetBlock(192, 96)`), `Residual(PreNorm(LinearAttention(96)))`, `Conv1d(96, 96, k=3, p=1)` (`is_last`, no upsample) | `[B, 96, 184]` |
 | **Final Head** | Concat initial residual `r` $\rightarrow$ `[B, 192, 184]` $\rightarrow$ `ResnetBlock(192, 96)` $\rightarrow$ `Conv1d(96, 1, k=1)` | `[B, 1, 184]` |
-| **Post-Processing** (`sample`) | Slice `[:, :, :183]`, apply `Scaler.decode()` back to physical descriptor units | `[B, 183]` |
+| **Post-Processing** (`sample`) | Slice `[:, :, :183]`, apply `Scaler.decode()`, then `squeeze(1)` in the calling function | `[B, 1, 183]` → `[B, 183]` |
 
 ---
 
@@ -217,20 +232,21 @@ Each sequence encodes one topology followed by up to **4 building block segments
 - **Encoder** (`EmbeddingWithPositionalEncoding` + `Encoder`): Maps `[B, 183, 1]` through `Linear(1, 256)` + sinusoidal positional encoding (`max_len=512`) + `Dropout(0.1)` into a 3-layer `nn.TransformerEncoder` (`d_model=256, nhead=8, dim_feedforward=1024`), producing encoder memory `[B, 183, 256]`.
 - **Decoder** (`TokenEmbedding` + `PositionalEncodingOnly` + `TransformerDecoder`): Embeds right-shifted target tokens (`Embedding(1885, 256)`) with sinusoidal PE, feeds through a 3-layer `nn.TransformerDecoder` with causal upper-triangular mask (`torch.triu(..., diagonal=1)`) and padding mask (`target_input == 0`), and projects via `output_head: Linear(256, 1885)` to logits `[B, T, 1885]`.
 
-#### Training Objectives & Paper-vs-Code Note
+#### Training objectives in this fork
 
 - **Cross-Entropy Loss**:
   $$L_{CE} = -\frac{1}{N} \sum_{i=1}^B \sum_{t=1}^T \mathbf{1}[y_{i,t} \neq \text{PAD}] \log p_{i,t,y_{i,t}}, \qquad p_{i,t,v} = \frac{\exp(z_{i,t,v})}{\sum_{v'=1}^V \exp(z_{i,t,v'})}$$
-- **Structural Combination Loss (Paper Definition)**:
+- **Structural Combination Loss**:
   $$L_{comb} = \frac{1}{B} \sum_{i=1}^B \sum_{t=1}^T \sum_{v \notin V_{i,t}} p_{i,t,v}$$
-  which penalizes probability mass assigned to tokens $v \notin V_{i,t}$ invalid under the predicted topology.
 
-> **Paper vs. Code Implementation Note**: While [`config/desc2mof_training_config.yaml`](config/desc2mof_training_config.yaml#L41) defines `alpha: 0.1` and the [`Desc2MOF`](src/egmof/desc2mof/model.py#L28-L44) docstrings reference `cal_combination_loss` (and an RMSD/combination loss comment), `cal_combination_loss` is **not implemented or invoked anywhere in `src/egmof/`**. In [`Desc2MOF.training_step`](src/egmof/desc2mof/model.py#L135-L162), training optimizes pure `F.cross_entropy(..., ignore_index=PAD_TOKEN)` using `AdamW(lr=1e-3)` (PyTorch default `weight_decay=0.01`) and `get_cosine_schedule_with_warmup(warmup_steps=0.1)`.
+$N$ counts non-PAD targets in the batch. Under teacher forcing, the **reference topology, reference token role and expected segment connectivity** determine the allowed set $V_{i,t}$. A block-content position admits library tokens of matching connectivity and SELFIES subwords. The fallback mask admits the whole vocabulary and gives PAD positions zero penalty. The auxiliary term sums over positions and averages over samples. [Mask construction and reduction](src/egmof/desc2mof/model.py#L105-L188)
+
+This fork optimizes $L_{CE}+\alpha L_{comb}$ when `alpha > 0` and uses cross-entropy alone otherwise. The training preset sets `alpha: 0.1`. Probability shared between two compatible blocks avoids the combination penalty, while cross-entropy still rewards the reference token. [Training branch](src/egmof/desc2mof/model.py#L338-L382) · [Configuration](config/desc2mof_training_config.yaml) · [Worked example](docs/guide/model-derivations_en.md)
 
 #### Decoding Modes (`generate_beam` vs. `generate_beam_session_greedy`)
 
-1. **`generate_beam` (default in `run_desc2mof`)** ([`model.py`](src/egmof/desc2mof/model.py#L1457-L1679)): Standard autoregressive beam search (`beam_width=5`, `temperature=1.0`). Features **EOS-locking** (once a beam ends in `[EOS]`, future steps force `[EOS]` with zero length increment) and optional **GNMT length penalty**: $\text{lp}(L) = \left(\frac{5 + L}{6}\right)^{0.6}$.
-2. **`generate_beam_session_greedy`** ([`model.py`](src/egmof/desc2mof/model.py#L1682-L2033)): Block-structured hybrid decoding. First beam-expands the topology token; then, for up to `max_blocks=4` segments, beam-expands `[CN_k]` + first block token and switches to `greedy_until_sep` to greedily decode multi-token SELFIES strings until `[SEP]`/`[EOS]`/`[PAD]`, tracking ragged sequence ends via `last_valid_token`.
+1. **`generate_beam` (default in `run_desc2mof`)** ([`model.py`](src/egmof/desc2mof/model.py#L1677-L1900)): Standard autoregressive beam search (`beam_width=5`, `temperature=1.0`). Features **EOS-locking** (once a beam ends in `[EOS]`, future steps force `[EOS]` with zero length increment) and optional **GNMT length penalty**: $\text{lp}(L) = \left(\frac{5 + L}{6}\right)^{0.6}$.
+2. **`generate_beam_session_greedy`** ([`model.py`](src/egmof/desc2mof/model.py#L1902-L2254)): Block-structured hybrid decoding. First beam-expands the topology token; then, for up to `max_blocks=4` segments, beam-expands `[CN_k]` + first block token and switches to `greedy_until_sep` to greedily decode multi-token SELFIES strings until `[SEP]`/`[EOS]`/`[PAD]`, tracking ragged sequence ends via `last_valid_token`.
 
 #### 4-Step `is_valid` Verification Rules (`desc2mof/utils.py`)
 
@@ -267,7 +283,7 @@ For each sample's `topk` candidate sequences (default `5`), `MOF2Desc` predicts 
 
 $$\text{WMSE}(x, \hat{x}) = \frac{\sum_{d=1}^{183} w_d (\hat{x}_d - x_d)^2}{\sum_{d=1}^{183} w_d}$$
 
-Among `is_valid` beams, the candidate with the **minimum WMSE** is selected and retained if **`wmse < 0.5`** (`wmse_target=0.5`). When an sklearn Random Forest model (`sk_model`) and `sk_scaler` are loaded, `sk_predict` maps the decoded `MOF2Desc` descriptors back to the target property scale (`pred_value`).
+With weights available, among `is_valid` beams, the candidate with the **minimum WMSE** is selected and retained if **`wmse < 0.5`** by default. Without weights, Python selects beam 0 if any beam in its group passes the grammar check. Beam 0 itself can therefore be invalid. When a scikit-learn Random Forest model (`sk_model`) and `sk_scaler` are loaded, `sk_predict` maps the decoded `MOF2Desc` descriptors back to the target property scale (`pred_value`).
 
 ---
 
@@ -280,7 +296,7 @@ Among `is_valid` beams, the candidate with the **minimum WMSE** is selected and 
 | **Model Width / Heads** | `in_channels=96`, `dim_mults=[1, 2]`* | `hid_dim=256`, `heads=8`, `ff=1024` | `d_model=256`, `heads=8`, `ff=512` |
 | **Input / Output Shape** | `[B, 2, 184]` $\rightarrow$ `[B, 1, 184]` | `[B, 183, 1]` $\rightarrow$ `[B, T, 1885]` | `[B, T]` $\rightarrow$ `[B, 183]` |
 | **Diffusion / Sequence Limit** | `T = 1000` (`linear` default) | `max_token_len = 512`, vocab `1,885` | `max_len = 512` (`+1 [CLS]`), vocab `1,885` |
-| **Loss Function** | Noise MSE (`F.mse_loss`) | Cross-Entropy (`ignore_index=0`)† | Descriptor MSE (`F.mse_loss`) |
+| **Loss Function** | Noise MSE (`F.mse_loss`) | Non-PAD cross-entropy + `alpha` × structural combination loss | Descriptor MSE (`F.mse_loss`) |
 | **Optimizer & LR** | `AdamW`, `lr = 3e-4`* | `AdamW`, `lr = 1e-3` | `AdamW`, `lr = 1e-3` |
 | **LR Schedule & Warmup** | Constant `lr` in code (paper notes cosine `0.05`) | Cosine w/ warmup ratio `0.1` | Cosine w/ warmup ratio `0.05` |
 | **Batch Size / Epochs** | `64` / `2000` (`1000` in H₂ preset)* | `256` / `200` | `256` / `500` |
@@ -288,7 +304,6 @@ Among `is_valid` beams, the candidate with the **minimum WMSE** is selected and 
 | **Training Corpus** | Task-specific (`1k–18.46k`+ MOFs) | `~500k` PORMAKE MOFs (`70/15/15`) | `~500k` PORMAKE MOFs (`70/15/15`) |
 
 > \* Preset YAML configs in `config/h2uptake/` and `config/various_dataset/` override defaults per task (e.g., `config/various_dataset/bandgap.yaml` uses `dim_mults=[1, 2, 4]`, `lr=0.001`, `max_epochs=500`; `config/h2uptake/18463.yaml` uses `max_epochs=1000`).  
-> † `Desc2MOF` training config carries `alpha: 0.1`, while `training_step` optimizes pure cross-entropy loss.
 
 ---
 
@@ -320,6 +335,10 @@ For any token sequence containing `[Lr]` connection points:
 
 ## 7. Experimental Benchmarks and Figure Walkthrough
 
+**Navigate the paper by question**
+
+[1. What crosses the model boundary?](#paper-fig-1) · [2. Does the distribution follow the target?](#paper-fig-2) · [3. What changes as the training set shrinks?](#paper-fig-3) · [4. Does performance carry across properties?](#paper-fig-4) · [5. Which descriptor distributions shift?](#paper-fig-5) · [6. What does guided selection add?](#paper-fig-6) · [7. What changes along denoising time?](#paper-fig-7)
+
 ### 7.1 Datasets and Benchmarking Overview
 
 | Dataset / Benchmark | Scale & Split | Purpose & Key Statistics |
@@ -333,77 +352,77 @@ For any token sequence containing `[Lr]` connection points:
 #### Figure 2 — Conditional Generation for H₂ Uptake (77 K, 5 bar)
 
 <p align="center">
-  <img src="docs/figures/fig2_h2_conditional_generation.png" alt="Figure 2: Conditional Generation Results for H2 Uptake" width="88%" />
+  <a id="paper-fig-2" href="docs/figures/fig2_h2_conditional_generation.png"><img src="docs/figures/fig2_h2_conditional_generation.png" alt="Figure 2: Conditional Generation Results for H2 Uptake" width="88%" /></a>
 </p>
 
 > **Figure 2.** *Conditional Generation Results for H2 Uptake at 77 K and 5 bar. (a) Violin plots comparing H2 uptake distributions for the training data, unconditional generation, and conditional generation at various target values (10 - 30 g/L). The white line within each plot represents the median, and the inner box indicates the interquartile range (IQR), spanning from the 25th to the 75th percentile. (b) Representative examples of MOF structures generated for unconditional and conditional generation. The corresponding representations of MOF tokens are provided in Table S5.*
 > — Source: Han, Kang et al., *Nature Communications* 2026 / [arXiv:2511.03122](https://arxiv.org/abs/2511.03122), [CC BY-NC-ND 4.0](https://creativecommons.org/licenses/by-nc-nd/4.0/).
 
-- **Distribution Fidelity**: Unconditional generation (mean `17.36 g/L`, std `7.49 g/L`) closely mirrors the training distribution (`15.87 ± 7.49 g/L`), while conditional generation (`1,000` samples per target at `10, 15, 20, 25, 30 g/L`) tracks targets with an average peak deviation of **`~2.93 g/L`**.
-- **Representative GCMC-Validated Structures (Panel b)**: `EGMOF-Gen1` (Unconditional: `16.35 g/L`), `EGMOF-Gen2` (Target `10.00` $\rightarrow$ **`9.97 g/L`**), `EGMOF-Gen3` (Target `15.00` $\rightarrow$ **`14.98 g/L`**), `EGMOF-Gen4` (Target `20.00` $\rightarrow$ **`20.04 g/L`**), `EGMOF-Gen5` (Target `25.00` $\rightarrow$ **`25.03 g/L`**), and `EGMOF-Gen6` (Target `30` $\rightarrow$ **`29.98 g/L`**).
+- **How wide is the distribution at a given target?** In (a), read the median and inner quartiles along the horizontal uptake axis. The unconditional mean is 17.36 g/L versus 15.87 g/L in training, both with standard deviation 7.49 g/L. In discussing peak alignment, the v3 text reports an average deviation of about 2.93 g/L without specifying an estimator for the individual peak locations. [Preprint v3, p. 8](https://arxiv.org/pdf/2511.03122v3#page=8)
+- **Reading a single crystal.** Panel (b) gives force-field GCMC results for six examples. Gen5 yields 25.03 g/L at a target of 25.00 g/L, a single absolute error of 0.03 g/L. Computing batch MAE requires every evaluated structure.
 
 #### Figure 3 — Baseline Comparison & Compute Efficiency
 
 <p align="center">
-  <img src="docs/figures/fig3_benchmark_comparison.png" alt="Figure 3: Benchmark Comparison and Efficiency" width="88%" />
+  <a id="paper-fig-3" href="docs/figures/fig3_benchmark_comparison.png"><img src="docs/figures/fig3_benchmark_comparison.png" alt="Figure 3: Benchmark Comparison and Efficiency" width="88%" /></a>
 </p>
 
 > **Figure 3.** *Performance and Computational Efficiency Comparison of EGMOF Against Existing Generative Models (MOFDiff, MOFFUSION, and GA). (a) Validity and (b) Hit rate (ε = 1σ) measured against varying training dataset sizes (1k - 18k). Hit ratio (ε = 1σ) is defined as the proportion of generated structures whose properties fall within one standard deviation of the target proeprty (c) Training Time per Epoch and (d) Training Memory Usage (GiB) for each model, highlighting EGMOF's superior performance and computational efficiency.*
 > — Source: Han, Kang et al., *Nature Communications* 2026 / [arXiv:2511.03122](https://arxiv.org/abs/2511.03122), [CC BY-NC-ND 4.0](https://creativecommons.org/licenses/by-nc-nd/4.0/).
 
-- **Accuracy & Small-Data Gains**: Across `1k, 2.2k, 5k, 10k, 18.463k` samples, EGMOF achieves **`94%` average validity** (`>94%` reported in abstract) and **`91%` average hit rate** ($\varepsilon = 1\sigma$), delivering improvements of **up to `39%` in validity** and **up to `29%` in hit rate** over baselines (MOFDiff, MOFFUSION, GA) while remaining effective even at `1,000` samples.
-- **Training Cost**: Retraining only `Prop2Desc` reduces training time per epoch by **`53%`** and training memory usage (GiB) by **`82%`** relative to existing models.
+- **What happens with 1,000 property-labelled examples?** Hold the training size fixed along the horizontal axis in (a,b) and compare the two metrics. Validity counts generated structures that assemble in PORMAKE and complete geometry optimization. A hit requires the evaluated property to fall within one training-set standard deviation of the target. Report the numbers attempted, evaluated and within tolerance separately when reproducing these metrics. The preprint reports averages of 94% validity and 91% hit rate across training sizes. [Preprint v3, benchmark definitions](https://arxiv.org/pdf/2511.03122v3#page=10)
+- **Training cost.** Panels (c,d) compare task-specific training with a pretrained Desc2MOF. EGMOF uses about 29 s/epoch and 3.2 GiB in the reported setup. The closest time bar is MOFDiff at about 61 s/epoch, while the closest memory bar is MOFFUSION at about 17.3 GiB.
 
 #### Figure 4 — Generalization Across 29 Diverse Properties & 5 Databases
 
 <p align="center">
-  <img src="docs/figures/fig4_diverse_databases.png" alt="Figure 4: Performance Across Diverse Databases" width="88%" />
+  <a id="paper-fig-4" href="docs/figures/fig4_diverse_databases.png"><img src="docs/figures/fig4_diverse_databases.png" alt="Figure 4: Performance Across Diverse Databases" width="88%" /></a>
 </p>
 
 > **Figure 4.** *Performance of the EGMOF’s model Conditional Generation Across Diverse Databases. (a) Hit Rate comparison across 29 diverse properties, showing broad applicability. Hit ratio (ε = 1σ) is defined as the proportion of generated structures whose properties fall within one standard deviation of the target proeprty. (b) Correlation between the Hit Rate of the EGMOF generative model and R2 score of the prediction model (Random Forest). The dashed line represents the trend line, and the shaded gray region indicates the area within one standard deviation of the trend. (c) Average Validity of generated structures for each source database: PORMAKE, hMOF, CoREMOF, QMOF, and Text-mined datasets. The error bars indicate the 95% confidence interval (CI) of the mean validity.*
 > — Source: Han, Kang et al., *Nature Communications* 2026 / [arXiv:2511.03122](https://arxiv.org/abs/2511.03122), [CC BY-NC-ND 4.0](https://creativecommons.org/licenses/by-nc-nd/4.0/).
 
-- **Broad Applicability**: Across 29 properties (targets $\mu, \mu \pm \sigma$), EGMOF achieves **`87%` average validity** (`>62%` on every property; `>90%` on hMOF/PORMAKE) and **`83%` average hit rate** ($\varepsilon = 1\sigma$), with hit rate strongly correlating with the Random Forest descriptor-to-property $R^2$ score (panel b).
+- **Which predictions were checked?** Panel (a) averages three targets for each task. Fine-tuned PMTransformer models estimate generated-structure properties, with independent RASPA checks on a subset of adsorption tasks. The v3 paper reports 83% mean hit rate and 87% mean validity. In (b), RF descriptor-to-property $R^2$ and generator hit rate are positively associated across tasks. In (c), error bars are 95% confidence intervals on mean validity by database. [Preprint v3, evaluation protocol](https://arxiv.org/pdf/2511.03122v3#page=12)
 - **QMOF Bandgap Spotlight**: MOFFUSION and GA fail due to PORMAKE library constraints, and MOFDiff discards `>65%` of entries (`29%` validity, `64%` hit rate); **EGMOF processes `85%` of the QMOF data and achieves `73%` validity and `78%` hit rate**.
-- **Novel Synthesizable Building Blocks**: Discovered **20 novel organic nodes** and **63 novel organic edges** (all with synthetic complexity **`SCScore < 4`**) and produced **120** valid MOFs passing both `MOFChecker` and `MOSAEC` across the 29 datasets (`10` in the H₂ benchmark).
+- **New building blocks and screening.** The authors report 120 MOFs containing new building blocks that passed MOFChecker and MOSAEC across the diverse datasets, and separately illustrate 10 examples from the H₂ benchmark. They describe 20 new organic nodes and 63 new organic edges and assess synthetic complexity with SCScore. Experimental synthesis would require separate evidence.
 
 #### Figure 5 — Descriptor Shifts, Feature Importance & Earth Mover's Distance (EMD)
 
 <p align="center">
-  <img src="docs/figures/fig5_descriptor_distributions_emd.png" alt="Figure 5: Descriptor Distributions and EMD Analysis" width="88%" />
+  <a id="paper-fig-5" href="docs/figures/fig5_descriptor_distributions_emd.png"><img src="docs/figures/fig5_descriptor_distributions_emd.png" alt="Figure 5: Descriptor Distributions and EMD Analysis" width="88%" /></a>
 </p>
 
 > **Figure 5** *Descriptor distributions and their relationship to feature importance for H2 uptake and bandgap. Distributions of void fraction and mc-chi-0-all for (a) H2 uptake (10, 20, and 30 g/L) and (b) bandgap at different target values (mean-std, mean, mean+std). Feature importance versus Earth Mover’s Distance (EMD) for (c) H₂ uptake and (d) bandgap. Region 1 denotes descriptors with both high feature importance and high EMD values, while Region 2 denotes descriptors with low feature importance but high EMD values.*
 > — Source: Han, Kang et al., *Nature Communications* 2026 / [arXiv:2511.03122](https://arxiv.org/abs/2511.03122), [CC BY-NC-ND 4.0](https://creativecommons.org/licenses/by-nc-nd/4.0/).
 
-- **Task-Selective Physical Conditioning**: For H₂ uptake (`10, 20, 30 g/L`), `Prop2Desc` shifts `void fraction` (`0.7–0.8` $\rightarrow$ `0.2–0.4`), placing `Surface Area` and `Void Fraction` in **Region 1** (`EMD > 0.7`, RF importance `> 10^-2`), while keeping `mc-chi-0-all` nearly invariant. For bandgap (`0.96, 2.11, 3.25 eV`), `Prop2Desc` instead shifts electronic metal-center RACs (`mc-chi-0-all`, `mc-Z-0-all`, `D_mc-chi-1-all`) into **Region 1** (`EMD > 0.4`, RF importance `> 10^-2`).
+- **Which way did a descriptor move?** In (a) the center of the void-fraction distribution shifts down from roughly 0.7 to 0.3 as the H₂ target rises from 10 to 30 g/L. In (b), changing the band-gap target produces a clearer shift in the metal-centred RAC `mc-chi-0-all`. Panels (c,d) plot RF feature importance on the logarithmic horizontal axis and EMD on the vertical axis. EMD measures the size of a distribution shift. Panels (a,b) give its direction. Features correlated with important predictors can move together.
 
 #### Figure 6 — WMSE Guided Decoding Impact
 
 <p align="center">
-  <img src="docs/figures/fig6_guided_decoding.png" alt="Figure 6: Guided Decoding Strategy and Impact" width="88%" />
+  <a id="paper-fig-6" href="docs/figures/fig6_guided_decoding.png"><img src="docs/figures/fig6_guided_decoding.png" alt="Figure 6: Guided Decoding Strategy and Impact" width="88%" /></a>
 </p>
 
 > **Figure 6** *Guided decoding strategy and its impact on hit ratio in EGMOF. (a) Schematic illustration of guided decoding in Desc2MOF, where feature importance is used as weights in the weighted descriptor distance during MOF token generation. More information about the decoding strategy can be found in the Methods section. (b) Comparison of hit ratio with and without guided decoding, showing improved performance with guidance. Hit ratio (ε = 1σ) is defined as the proportion of generated structures whose properties fall within one standard deviation of the target property.*
 > — Source: Han, Kang et al., *Nature Communications* 2026 / [arXiv:2511.03122](https://arxiv.org/abs/2511.03122), [CC BY-NC-ND 4.0](https://creativecommons.org/licenses/by-nc-nd/4.0/).
 
-- **Guided Decoding Gain**: Ranking `beam_width = 5` candidates by feature-importance-weighted MSE (`WMSE < 0.5`) boosts the hit ratio ($\varepsilon = 1\sigma$) by **`+5.44%`** over unguided `Desc2MOF` decoding.
+- **How does the ranking affect the hit rate?** In (a), the implementation scores the decoded beams with MOF2Desc and ranks valid candidates by WMSE. The paper uses five beams and a distance cutoff of 0.5. In (b), read the GA, unguided, equal-weight and weighted bars against the truncated vertical axis. The authors report a 5.44% improvement over unguided decoding in this experiment. [Candidate selection](src/egmof/generate.py)
 
 #### Figure 7 — Denoising Trajectory Visualization (Target: 30.00 g/L H₂)
 
 <p align="center">
-  <img src="docs/figures/fig7_denoising_trajectory.png" alt="Figure 7: Conditional Generation Denoising Trajectory" width="88%" />
+  <a id="paper-fig-7" href="docs/figures/fig7_denoising_trajectory.png"><img src="docs/figures/fig7_denoising_trajectory.png" alt="Figure 7: Conditional Generation Denoising Trajectory" width="88%" /></a>
 </p>
 
 > **Figure 7** *Visualization of the Conditional Generation Process for H2 Uptake (77 K, 5 bar). (a) Trajectory and stabilization of the MOF in the Top two descriptor VF and SA space. (b) Convergence of H2 uptake values over denoising timesteps. (c) MOF structure evolution with (d) uptake error (mean absolute error, g/L) and (e) Weighted descriptor distance. Details of the weighted descriptor distance are provided in Method section. The corresponding representations of MOF Tokens are provided in Table S16.*
 > — Source: Han, Kang et al., *Nature Communications* 2026 / [arXiv:2511.03122](https://arxiv.org/abs/2511.03122), [CC BY-NC-ND 4.0](https://creativecommons.org/licenses/by-nc-nd/4.0/).
 
-- **Trajectory Convergence**: Across timesteps `(1000, 422, 177, 75, 31, 13, 5, 2, 0)` targeting `30.00 g/L`, the trajectory moves through Void Fraction vs. Surface Area (`m²/cm³`) into the `29.8 < x < 30.2` target cluster, with decoded MOF H₂ uptakes converging as `16.78 → 22.25 → 34.71 → 28.14 → 26.65 → 25.31 → 28.65 → 28.65 → 28.65 g/L` (final MAE **`1.35 g/L`**), while weighted descriptor distance drops from `~0.30` to `< 0.02`.
+- **What does time measure?** The horizontal axis in (b,d,e) counts reverse diffusion steps. Each intermediate descriptor can decode to a different crystal. Panel (a) projects the trajectory onto void fraction and surface area per volume, while (c) shows candidates for a 30 g/L target. Predicted uptake can overshoot (34.71 g/L at step 177) and changes direction again later. The final candidate gives 28.65 g/L, an absolute error of 1.35 g/L for this trajectory. Panel (e) tracks a separate quantity, descriptor distance. These snapshots trace model inference and carry no physical time unit.
 
 ### 7.3 Verified Limitations and Scope
 
 1. **Boundary Extrapolation**: When targeting extreme bounds of the training range (`0` or `37.77 g/L`), generated distributions shift strongly toward the extreme but do not consistently reach the exact boundary value.
-2. **Dependence on Descriptor–Property Correlation**: Conditional hit rate scales with the Random Forest $R^2$ from the 183-D descriptors to the target property; properties poorly represented by RACs and Zeo++ features degrade accordingly.
+2. **Information captured by the descriptors.** Panel 4b shows a positive association across tasks between RF descriptor-to-property $R^2$ and conditional hit rate. Data coverage and errors of the evaluation model also affect the interpretation of individual tasks.
 3. **Experimental–Hypothetical Domain Gap**: Because `Desc2MOF` is pretrained solely on hypothetical PORMAKE MOFs, its descriptor distribution only partially overlaps with experimental/DFT databases (CoRE MOF, QMOF, text-mined), yielding lower validity on those datasets than on PORMAKE/hMOF.
 4. **Experimental Property Scope & Surrogate Evaluation**: Text-mined properties were restricted to those insensitive to synthesis/measurement condition variations, and large-scale evaluation across the 29 datasets relied primarily on `PMTransformer` surrogate predictions (supplemented by GCMC verification on representative cases).
 
@@ -664,6 +683,8 @@ egmof.generate(
 ```
 
 ### 8.11 Project Structure
+
+[Complete tracked tree and Python ↔ ONNX ↔ Rust architecture](docs/ARCHITECTURE.md) · [Read on the website](https://felixjiashengfu.github.io/EGMOF/read/ARCHITECTURE.html)
 
 ```text
 EGMOF/

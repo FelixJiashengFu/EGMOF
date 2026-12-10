@@ -22,7 +22,7 @@
 
 把每个描述符当成一个“词”，交叉注意力就能学到哪个 token 该看哪些描述符：比如拓扑看孔径描述符，金属节点看金属中心 RAC。
 
-**训练（教师强制）**：解码器输入是右移一位的真实序列（`[SOS] + seq`），标签是 `seq + [EOS]`（`CSVDataset.make_target_data`）。因果掩码（`torch.triu(..., diagonal=1)`）不让位置 `t` 偷看 `t+1…`。损失是忽略 `[PAD]` 的交叉熵（`Desc2MOF.training_step`）。主 README 指出，论文里额外的“组合损失”在配置里出现但代码中没有实现。
+**训练（教师强制）**：解码器输入是右移一位的真实序列（`[SOS] + seq`），标签是 `seq + [EOS]`（`CSVDataset.make_target_data`）。因果掩码（`torch.triu(..., diagonal=1)`）不让位置 `t` 偷看 `t+1…`。交叉熵只对非 PAD 标签取均值。训练配置的 `alpha: 0.1` 还启用结构组合项。由真实拓扑、标签位置的角色和预期连接数查出允许词元，对禁配词元的预测概率按位置求和、按样本取均值，再乘以 `alpha` 加入交叉熵。[训练循环](../../../src/egmof/desc2mof/model.py#L338-L382) · [手算例子](../model-derivations.md)
 
 > 📖 **教材对应**：Prince《Understanding Deep Learning》**第 12 章 “Transformers”**（自注意力与交叉注意力、编码器–解码器、掩码）；Bishop & Bishop《Deep Learning》**第 12 章 “Transformers”**；Zhang、Lipton、Li、Smola《Dive into Deep Learning》（CUP 2023 印刷版，在线版 en-v2.d2l.ai）**第 10 章**（编码器–解码器、seq2seq、§10.8 束搜索）和**第 11 章 “Attention Mechanisms and Transformers”**；中文版《动手学深度学习》（第 2 版，zh.d2l.ai）章节号不同，对应**第 9 章 “现代循环神经网络”**（§9.6–9.7 编码器-解码器与 seq2seq，§9.8 束搜索）和**第 10 章 “注意力机制”**（§10.7 Transformer）；Jurafsky & Martin《Speech and Language Processing》（第 3 版草稿）机器翻译与编码器–解码器一章（各版草稿章号不同）。原始论文：Vaswani 等，NeurIPS 2017。
 
@@ -38,6 +38,8 @@ EGMOF 的 SELFIES 字母表有 30 个符号（`selfies.txt`），包括表示连
 ## 4.3 手算束搜索
 
 推理时解码器从左到右生成。贪心解码每步只留最好的一个 token；**束搜索**保留按累计对数概率排名的前 `k` 条部分序列。EGMOF 用 `k = topk = 5`，再让 MOF2Desc 在 5 条结束的束里挑（第 5 章）。
+
+有权重时，复核器按 WMSE 在有效束中选择。无权重时，当前 Python 分支取束 0，只要同组有任一有效束就保留，因此束 0 自身可能无效。[选束实现](../../../src/egmof/generate.py#L149-L185)
 
 **玩具例子**：词表 {A, B, EOS}，`k = 2`。模型给出的对数概率（每一行都是一个分布：概率之和在四舍五入误差内等于 1）：
 
@@ -58,7 +60,7 @@ EGMOF 的 SELFIES 字母表有 30 个符号（`selfies.txt`），包括表示连
 
 **EGMOF 实际用的是哪种**：`Decoder.generate_beam` *支持* GNMT 惩罚（`use_gnmt_length_penalty=True`），但 `run_desc2mof` 调用时用的是默认值 **`False`**，`temperature = 1`，`max_token_len = 512`。第一版 `egmof-rs` 写死了 α = 0.6，`--max-len` 默认只有 64 个 token；本指南配套的 PR 恢复了 Python 的默认值（`--length-penalty 0`、`--max-len 512`），并用逐 token 测试证明两边相等（第 7 章）。
 
-**温度**：搜索按 `log_softmax(logits / T)` 排名。`T > 1` 让分布变平（束更多样），`T < 1` 让分布更尖。对束搜索（不同于随机采样）而言，`T` 只改变各步分数怎么累加，所以影响比想象中温和。
+**温度**：搜索按 `log_softmax(logits / T)` 排名。`T > 1` 让下一词元的分布变平，`T < 1` 让分布更尖。对束搜索（不同于随机采样）而言，`T` 只改变各步分数怎么累加，所以影响比想象中温和。
 
 > 📖 **教材对应**：束搜索与长度归一化见中文版《动手学深度学习》**§9.8 “束搜索”**（英文 CUP 2023 版为 §10.8 “Beam Search”）；Jurafsky & Martin 机器翻译一章（束搜索、长度归一化）。GNMT：Wu 等，arXiv:1609.08144（2016），第 7 节。
 

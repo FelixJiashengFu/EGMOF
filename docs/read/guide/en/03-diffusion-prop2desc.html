@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Chapter 3 · Prop2Desc: diffusion from a number to a descriptor · EGMOF</title><link rel="stylesheet" href="../../../reading.css"></head>
+<body><header><nav aria-label="Navigation"><a href="../../../index.html">EGMOF · Site home</a>
+<a href="../README.html">Chapter index</a><a href="https://github.com/FelixJiashengFu/EGMOF/blob/main/docs/guide/en/03-diffusion-prop2desc.md">Markdown source</a></nav></header>
+<main><h1 id="chapter-3--prop2desc-diffusion-from-a-number-to-a-descriptor">Chapter 3 · Prop2Desc: diffusion from a number to a descriptor</h1>
+<blockquote>
+<p>中文版: <a href="../zh/03-diffusion-prop2desc.html">../zh/03-diffusion-prop2desc.md</a> · Index: <a href="../README.html">../README.md</a></p>
+</blockquote>
+<p><strong>Goals</strong></p>
+<ol type="1">
+<li>Derive the three DDPM formulas that <code>src/egmof/prop2desc/</code> implements, and point to the line that implements each.</li>
+<li>Understand how the target property enters the network (it is just a second input channel).</li>
+<li>Understand DDIM, the 50-step sampler that exists only in <code>egmof-rs</code>, and why it may reuse the same trained network.</li>
+</ol>
+<p>Prop2Desc answers: <em>“give me 183-D descriptors of MOFs whose H₂ uptake is about 25 g/L”</em>. It is a 1-D <strong>denoising diffusion probabilistic model</strong> (DDPM) whose input is the padded descriptor (183 → 184 values) and whose condition is the scaled target value.</p>
+<hr />
+<h2 id="31-the-forward-process-destroying-data-on-purpose">3.1 The forward process: destroying data on purpose</h2>
+<p>Fix a variance schedule <code>β_1 … β_T</code> (<code>T = 1000</code>, linear from 1e-4 to 0.02, <code>scheduler.py</code>). Noise the data a little at a time:</p>
+<pre><code>q(x_t | x_{t-1}) = N( sqrt(1-β_t) · x_{t-1},  β_t · I )</code></pre>
+<p>With <code>α_t = 1 − β_t</code> and <code>ᾱ_t = Π_{s≤t} α_s</code>, a product of Gaussians is Gaussian, so we can jump straight from data to any step:</p>
+<pre><code>q(x_t | x_0) = N( sqrt(ᾱ_t) · x_0,  (1 − ᾱ_t) · I )
+x_t = sqrt(ᾱ_t) · x_0 + sqrt(1 − ᾱ_t) · ε,   ε ~ N(0, I)          (1)</code></pre>
+<p><em>Code:</em> <code>BetaScheduler.q_sample</code> is exactly (1). Since <code>ᾱ_1000 ≈ 4·10⁻⁵</code>, <code>x_1000</code> is essentially pure noise; that is why sampling starts from <code>torch.randn</code>.</p>
+<p><strong>Index convention.</strong> <code>_get_betas</code> prepends <code>β_0 = 0</code>, so the buffers have length 1001 and <code>ᾱ_0 = 1</code>. Step <code>t</code> uses index <code>t</code> directly; <code>t = 0</code> means “clean data”. The Rust <code>BetaScheduler</code> copies this convention; its unit test <code>sigma_one_is_zero_and_matches_posterior_variance</code> checks it.</p>
+<h2 id="32-the-reverse-process-and-the-training-loss">3.2 The reverse process and the training loss</h2>
+<p>If we knew <code>x_0</code>, the step back would be Gaussian with closed form (Bayes on two Gaussians):</p>
+<pre><code>q(x_{t-1} | x_t, x_0) = N( μ̃_t, β̃_t I ),
+β̃_t = β_t (1 − ᾱ_{t−1}) / (1 − ᾱ_t)                                   (2)</code></pre>
+<p>Substituting <code>x_0</code> from (1) in terms of <code>x_t</code> and <code>ε</code> gives</p>
+<pre><code>μ̃_t = ( x_t − (1−α_t)/sqrt(1−ᾱ_t) · ε ) / sqrt(α_t)                  (3)</code></pre>
+<p>We do not know <code>ε</code>, so a network <code>ε_θ(x_t, t, c)</code> predicts it. Ho <em>et al.</em> (2020) showed that a reweighted variational bound reduces to the plain regression</p>
+<pre><code>L = E_{x_0, t, ε} || ε − ε_θ( sqrt(ᾱ_t) x_0 + sqrt(1−ᾱ_t) ε, t, c ) ||²     (4)</code></pre>
+<p><em>Code:</em> <code>Prop2Desc.diffusion_loss</code> samples <code>t ~ U{1..T}</code> (<code>uniform_sample_t</code>), noises with (1), and returns <code>F.mse_loss(pred_noise, noise)</code>, which is (4).</p>
+<h2 id="33-sampling-what-egmofgenerate-runs">3.3 Sampling (what <code>EGMOF.generate</code> runs)</h2>
+<p>Start from <code>x_T ~ N(0, I)</code>; for <code>t = T … 1</code>:</p>
+<pre><code>x_{t−1} = ( x_t − (1−α_t)/sqrt(1−ᾱ_t) · ε_θ(x_t, t, c) ) / sqrt(α_t)  +  σ_t z,   σ_t² = β̃_t    (5)</code></pre>
+<p><em>Code:</em> <code>Prop2Desc.sample</code> (Python) and <code>diffusion.rs</code>, <code>SamplerKind::Ddpm</code> (Rust). Note <code>σ_1 = 0</code> because <code>ᾱ_0 = 1</code>, so the last step adds no noise. 1,000 network calls per batch: in the Python row of the <code>egmof-rs</code> README benchmark this takes 12.3 s of 25.4 s, about half the run and on a par with Desc2MOF beam search (12.7 s).</p>
+<h2 id="34-conditioning-the-property-is-a-second-channel">3.4 Conditioning: the property is a second channel</h2>
+<p><code>get_cond_batch</code> broadcasts the scaled target to a <code>[B, 1, 184]</code> tensor and concatenates it to <code>x_t</code>, giving a <code>[B, 2, 184]</code> input to <code>Unet1D</code>. Nothing fancier, no classifier or classifier-free guidance. During training the network sees the real property of each training MOF; at sampling time you put in the value you <em>want</em>. The Rust engine builds the same 2-channel tensor in <code>fill_cond_input</code>.</p>
+<p>The target is z-scored with the training mean and std of the property (<code>target_mean = 15.87</code>, <code>target_std = 7.49</code> g/L for H₂ in <code>config/h2uptake/18463.yaml</code>). Asking for 25 g/L means asking for <code>z ≈ 1.2</code>; asking for 80 g/L (<code>z ≈ 8.6</code>) is asking the network to extrapolate far outside anything it has seen, so do not expect miracles. The default hit window in <code>egmof-rs</code> is ±<code>target_std</code>, i.e. ±1σ of the training distribution.</p>
+<h2 id="35-the-1-d-u-net-in-one-paragraph">3.5 The 1-D U-Net in one paragraph</h2>
+<p><code>unet.py</code> is a 1-D version of the U-Net used in image diffusion: a down path (ResNet blocks + linear attention, length 184 → 92), a bottleneck with full attention, an up path with skip connections back to length 184, and a sinusoidal timestep embedding injected into every ResNet block via FiLM (<code>x · (scale + 1) + shift</code>). The README’s layer table (section 4.1) lists every tensor shape. Why padding to 184? The down-sampling convolution halves the length, so the length must be divisible by <code>dim_mults[-1] = 2</code>.</p>
+<h2 id="36-ddim-50-steps-instead-of-1000-rust-only">3.6 DDIM: 50 steps instead of 1,000 (Rust only)</h2>
+<p>Song, Meng &amp; Ermon (2021) observed that the training loss (4) only constrains the marginals <code>q(x_t | x_0)</code>, not the step-to-step chain. Many non-Markovian processes share those marginals, and one of them is <strong>deterministic</strong>. Using the network’s estimate of the clean sample,</p>
+<pre><code>x̂_0 = ( x_t − sqrt(1−ᾱ_t) · ε_θ ) / sqrt(ᾱ_t)                             (6)
+x_{t&#39;} = sqrt(ᾱ_{t&#39;}) · x̂_0 + sqrt(1−ᾱ_{t&#39;}) · ε_θ        for any t&#39; &lt; t    (7)</code></pre>
+<p>so we can jump along a short sub-sequence <code>T = τ_1 &gt; τ_2 &gt; … &gt; τ_S = 1 → 0</code>. <em>Code:</em> <code>ddim_update</code> in <code>diffusion.rs</code>; <code>ddim_timesteps(S)</code> returns exactly <code>S</code> evenly spaced steps. The unit test <code>ddim_with_oracle_noise_recovers_x0</code> checks the key identity: if <code>ε_θ</code> were the true noise, one jump to <code>t' = 0</code> returns <code>x_0</code> exactly.</p>
+<p>Because the same <code>ε_θ</code> is reused, DDIM needs no retraining. The cost is a (usually small) change in the sample distribution; the <code>egmof-rs</code> README benchmark measured a comparable RF-predicted hit rate (96.4 % vs. 100 %) with about 20× fewer UNet calls (51 instead of 1,000: before the Chapter 7 fix, <code>--steps 50</code> made 51 calls), though that table predates the parity fixes. Treat DDIM results as “same model, different sampler”, not as the paper’s method.</p>
+<blockquote>
+<p>📖 <strong>Textbook link.</strong> * Prince, <em>Understanding Deep Learning</em> (MIT Press, 2023), <strong>Ch. 18 “Diffusion models”</strong>: forward process, reparameterisation (1), the posterior (2)–(3), the ε-loss (4), plus a discussion of faster samplers such as DDIM. * Bishop &amp; Bishop, <em>Deep Learning: Foundations and Concepts</em> (Springer, 2024), <strong>Ch. 20 “Diffusion Models”</strong>. * Murphy, <em>Probabilistic Machine Learning: Advanced Topics</em> (MIT Press, 2023), <strong>Ch. 25 “Diffusion models”</strong> (also covers the score-based view). * Gaussian conditioning used in (2): Bishop, <em>Pattern Recognition and Machine Learning</em> (2006), <strong>§2.3</strong>. KL divergence in the variational bound: Cover &amp; Thomas, <em>Elements of Information Theory</em>, <strong>Ch. 2</strong>. * Original papers: Sohl-Dickstein <em>et al.</em>, ICML 2015; Ho, Jain &amp; Abbeel, NeurIPS 2020 (DDPM); Song, Meng &amp; Ermon, ICLR 2021 (DDIM); Nichol &amp; Dhariwal, ICML 2021 (cosine schedule, also implemented in <code>scheduler.py</code>).</p>
+</blockquote>
+<h2 id="exercises">Exercises</h2>
+<ol type="1">
+<li>Show that <code>Var[x_t] = 1</code> for every <code>t</code> if <code>x_0</code> has unit variance. Why is this a reason to z-score descriptors before diffusion (Chapter 2)?</li>
+<li>Using <code>BetaScheduler(1000)</code>, print <code>sqrt(ᾱ_t)</code> at <code>t = 1, 250, 500, 750, 1000</code>. At which <code>t</code> is the signal-to-noise ratio <code>ᾱ_t / (1 − ᾱ_t)</code> equal to 1?</li>
+<li>In (5), set <code>σ_t = 0</code>. Is the result the same as DDIM with all 1,000 steps? (Compare (5) with (6)–(7) for <code>t' = t − 1</code>.)</li>
+<li><em>(Code reading)</em> Where does <code>Prop2Desc.sample</code> remove the padding column, and where does <code>egmof-rs</code> do it?</li>
+</ol>
+<details>
+<summary>
+Hints
+</summary>
+<ol type="1">
+<li><code>ᾱ_t · 1 + (1 − ᾱ_t) = 1</code>. Unscaled descriptors (e.g. <code>cv</code> ~ 10⁴) would not be “destroyed” by unit noise.</li>
+<li><code>sqrt(ᾱ_t)</code> ≈ 1.000, 0.724, 0.280, 0.058, 0.006; the SNR crosses 1 at <code>t ≈ 259</code>.</li>
+<li>No. Both multiply <code>x_t</code> by <code>1/sqrt(α_t)</code>, but the <code>ε_θ</code> coefficient of the DDIM step is about half that of σ = 0 DDPM (≈ <code>−β_t / (2·sqrt(α_t)·sqrt(1−ᾱ_t))</code> vs. <code>−β_t / (sqrt(α_t)·sqrt(1−ᾱ_t))</code>; on this schedule the ratio is 0.50–0.52 for every <code>t ≥ 10</code>; only the very last steps differ, and at <code>t = 1</code> both give the same step). So they already differ at first order in <code>β_t</code>: σ = 0 DDPM is the reverse-SDE drift without its noise, DDIM the probability-flow ODE, whose score term is half as large.</li>
+<li>Python: <code>decode(x_t[:, :, : self.dim])</code>; Rust: the final copy loop in <code>sample_descriptors</code>.</li>
+</ol>
+</details>
+</main></body></html>

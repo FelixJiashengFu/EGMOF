@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>第 7 章 · egmof-rs：忠实地移植一个模型，并证明它 · EGMOF</title><link rel="stylesheet" href="../../../reading.css"></head>
+<body><header><nav aria-label="导航"><a href="../../../index.html">EGMOF · 网站首页</a>
+<a href="../README.html">章节目录</a><a href="https://github.com/FelixJiashengFu/EGMOF/blob/main/docs/guide/zh/07-rust-engine.md">Markdown 原文</a></nav></header>
+<main><h1 id="第-7-章--egmof-rs忠实地移植一个模型并证明它">第 7 章 · egmof-rs：忠实地移植一个模型，并证明它</h1>
+<blockquote>
+<p>English: <a href="../en/07-rust-engine.html">../en/07-rust-engine.md</a> · 目录：<a href="../README.html">../README.md</a> · 引擎 README：<a href="https://github.com/FelixJiashengFu/EGMOF/blob/main/egmof-rs/README_zh.md">../../../egmof-rs/README_zh.md</a></p>
+</blockquote>
+<p><strong>目标</strong></p>
+<ol type="1">
+<li>把 Python 推理的每一步对应到 Rust 的实现。</li>
+<li>理解 ONNX 边界：哪些部分导出成图，哪些部分重新实现。</li>
+<li>学会这里用的测试方法：<em>由原始代码生成的金标准文件</em>，再加上证明测试真的会失败的变异检查。</li>
+</ol>
+<hr />
+<h2 id="71-对照表">7.1 对照表</h2>
+<div class="table-scroll"><table>
+<colgroup>
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+</colgroup>
+<thead>
+<tr>
+<th>阶段</th>
+<th>Python（<code>src/egmof/</code>）</th>
+<th>Rust（<code>egmof-rs/src/</code>）</th>
+<th>导出为 ONNX？</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>目标值缩放</td>
+<td><code>prop2desc.utils.Scaler.standard_encode_target</code></td>
+<td><code>ScalerConfig::encode_target</code></td>
+<td>否（算术）</td>
+</tr>
+<tr>
+<td>UNet 预测 ε</td>
+<td><code>prop2desc.unet.Unet1D</code></td>
+<td><code>prop2desc_unet.onnx</code></td>
+<td><strong>是</strong></td>
+</tr>
+<tr>
+<td>DDPM 循环</td>
+<td><code>Prop2Desc.sample</code></td>
+<td><code>diffusion::sample_descriptors</code>（<code>Ddpm</code>）</td>
+<td>否</td>
+</tr>
+<tr>
+<td>DDIM 循环</td>
+<td>（无）</td>
+<td><code>diffusion::ddim_update</code></td>
+<td>否</td>
+</tr>
+<tr>
+<td>描述符换算</td>
+<td><code>prop2desc</code> decode → <code>desc2mof</code> encode</td>
+<td><code>ScalerConfig::decode(.., true)</code> → <code>Metadata::encode_desc2mof</code></td>
+<td>否</td>
+</tr>
+<tr>
+<td>编码器</td>
+<td><code>Decoder.pos_encoder</code> + <code>Encoder</code></td>
+<td><code>desc2mof_encoder.onnx</code></td>
+<td><strong>是</strong></td>
+</tr>
+<tr>
+<td>解码一步</td>
+<td><code>Decoder.next_logits</code>（在 <code>generate_beam</code> 内）</td>
+<td><code>desc2mof_decoder.onnx</code>，经 <code>beam::OnnxStepModel</code> 调用</td>
+<td><strong>是</strong></td>
+</tr>
+<tr>
+<td>束搜索</td>
+<td><code>Decoder.generate_beam</code></td>
+<td><code>beam::beam_search</code></td>
+<td>否</td>
+</tr>
+<tr>
+<td>语法与命名</td>
+<td><code>desc2mof.utils.is_valid</code>、<code>decode_token2mof</code></td>
+<td><code>validator::check</code>、<code>decode_token2mof</code></td>
+<td>否</td>
+</tr>
+<tr>
+<td>重新编码</td>
+<td><code>MOF2Desc</code> / <code>MOFEncoder</code></td>
+<td><code>mof2desc_encoder.onnx</code></td>
+<td><strong>是</strong></td>
+</tr>
+<tr>
+<td>WMSE 与选束</td>
+<td><code>generate.run_mof2desc_and_select</code></td>
+<td><code>wmse::run_mof2desc_and_select</code>、<code>select_beam</code></td>
+<td>否</td>
+</tr>
+<tr>
+<td>性质估计</td>
+<td>sklearn 随机森林</td>
+<td><code>rf_model.onnx</code>（经 <code>skl2onnx</code>）</td>
+<td><strong>是</strong></td>
+</tr>
+</tbody>
+</table></div>
+<p>经验法则：<strong>神经网络以 ONNX 图的形式跨过边界；控制流和簿记逻辑重新实现。</strong> 导出时会对神经网络图做数值检查（<code>scripts/export_onnx.py</code>，<code>max |diff| ≤ 1e-2</code>；解码器实际约 10⁻⁶）；RF 图与 scikit-learn 的差值只打印、不设阈值。重新实现的部分才是 bug 藏身之处，所以测试都放在那里。</p>
+<p>两个导出细节。解码器包装层用普通矩阵乘法重写了多头注意力（<code>_mha_forward</code>），这样导出的图里没有在不同运行时语义可能不同的融合算子。另外解码器导出时<strong>没有 KV 缓存</strong>：每一步都把整个前缀重算一遍，所以长度为 <code>T</code> 的序列要做 <code>O(T²)</code> 的工作（第 <code>t</code> 步要把投影、前馈层和输出头在全部 <code>t</code> 个位置上再算一遍）。自注意力还带来一个 <code>O(T³)</code> 项，但在这个模型规模下（<code>d = 256</code>，3 层），即使 <code>T = 512</code> 也只占约 12% 的工作量。缓存 key/value 后，每一步只需处理一个新位置。把缓存的 key/value 作为额外的 ONNX 输入输出，是下一个显而易见的提速点。</p>
+<h2 id="72-那些-bug以及各自是怎么抓到的">7.2 那些 bug，以及各自是怎么抓到的</h2>
+<p>第一版移植能跑、也很快，但它在一些肉眼检查发现不了的地方和 Python 不一致：</p>
+<div class="table-scroll"><table>
+<colgroup>
+<col style="width: 33%" />
+<col style="width: 33%" />
+<col style="width: 33%" />
+</colgroup>
+<thead>
+<tr>
+<th>Bug</th>
+<th>症状</th>
+<th>怎么发现的</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>max_len = 64</code></td>
+<td>束在配体中间被截断 → 无效</td>
+<td>构筑块库统计（全部 248 个有机构筑块 SELFIES 中位数 44 个 token、最长 298；只看二连接的边：中位数 36、最长 92）；40 个金标准库 MOF 里有 7 个超过 64 个 token</td>
+</tr>
+<tr>
+<td>GNMT α = 0.6 始终开启；长度把 SOS 也算进去</td>
+<td>束的排名与 Python 不同</td>
+<td>读 <code>run_desc2mof</code>；如果把 SOS 计入长度（整体加 1），对拍测试的 <code>gnmt_strong_k5</code> 会失败</td>
+</tr>
+<tr>
+<td>scaler 丢了 <code>eps</code>，还把 <code>std≈0</code> 换成 1</td>
+<td>27 列上送给 Desc2MOF 的输入不同</td>
+<td><code>std_all.csv</code> 有 27 个精确的 0（第 2 章）</td>
+</tr>
+<tr>
+<td>SELFIES 没有映射回名字</td>
+<td><code>filename</code> 里是原始 SELFIES</td>
+<td>语法金标准测试会和 Python 比较名字</td>
+</tr>
+<tr>
+<td>DDIM 调用网络 <code>steps + 1</code> 次</td>
+<td><code>--steps 50</code> 实际跑了 51 步</td>
+<td>单元测试断言 <code>len == steps</code></td>
+</tr>
+<tr>
+<td>存活的束输出了 <code>[PAD]</code></td>
+<td>Python 屏蔽 <code>[PAD]</code> 键，并在下标（非 <code>[PAD]</code> token 个数 − 1）处读输出（行里没有 <code>[PAD]</code> 时就是最后一个位置；存活束在 <code>[PAD]</code> 之后继续生成时，它并不是最右边的非 <code>[PAD]</code> 位置）；Rust 读的是最后一个位置，导出的解码器也不屏蔽任何东西，所以出现 <code>[PAD]</code> 之后束就分叉了</td>
+<td>本 PR 的独立复审；现在由一个偏向 <code>[PAD]</code> 的测试解码器覆盖</td>
+</tr>
+</tbody>
+</table></div>
+<p>其他情况（<code>topk ≥ 1</code>、<code>max_len ≤ 512</code>、scaler 模式、元数据长度）现在都会报出可读的错误，而不是悄悄输出胡话。</p>
+<h2 id="73-测试方法">7.3 测试方法</h2>
+<p><strong>由原始代码生成的金标准文件。</strong> 拿重写的代码和它自己比，什么也证明不了。<code>egmof-rs/tests/parity/make_fixtures.py</code> 导入<em>原始</em>的 Python 函数并记录它们的输出：</p>
+<ul>
+<li><code>grammar</code> → <code>tests/data/grammar_golden.json</code>：433 条序列（用真实的 <code>bb2tkn</code> 搭出的 40 个随机库 MOF，加上 11 种破坏方式：删掉一个片段、重复 <code>[SEP]</code>、换错构筑块、首个 token 不是拓扑、在 64 处截断、少一个 <code>[Lr]</code>、改掉一个 SELFIES 符号、CN token 标错、构筑块位置放了 SELFIES 符号、配体里混进节点 token、序列中间多出一个 <code>[SOS]</code>；另有空序列和只有拓扑两个边界情况）。文件保存了 Python 的判定、<em>一字不差的失败原因字符串</em>和名字；<code>tests/grammar.rs</code> 必须全部复现。唯一例外是配体里混进非 SELFIES token：Rust 会指出是哪个 token，Python 只看到 SELFIES 检查失败（通常是解码器报错；解码器碰巧接受它时（例如它充当 <code>[Branch]</code> 或 <code>[Ring]</code> 符号的长度索引，或位于配体开头），失败的是往返检查），所以这类用例只比较判定。CI 会重新生成这个文件，内容一变就失败；<code>tests/test_grammar.py</code> 从 Python 一侧再检查一遍。</li>
+<li><code>onnx</code> → 一个很小的随机 <code>Desc2MOF</code>（真实的类，<code>hid_dim = 32</code>），用真实的包装层导出，再加上 PyTorch 的 <code>generate_beam</code> 在 8 种配置下返回的序列。有两处设计让测试数据不至于“放水”：把交叉注意力的权重放大，让不同描述符解码出不同的束（否则把样本弄混的 bug 根本看不出来）；再导出第二个解码器，除了偏向 <code>[PAD]</code> 以外完全相同，让存活的束真的会输出 <code>[PAD]</code>。如果没有束结束、没有存活束输出 <code>[PAD]</code>，或者某组束搜索配置里所有样本解码出同样的束，<code>make_fixtures.py</code> 会拒绝生成测试数据。<code>tests/parity.rs</code> 用 ONNX Runtime 全部重放：<strong>155/155 条束完全相同</strong>。同一个目录还能当 <code>--models-dir</code>，做一次 <code>generate</code> 冒烟测试，它只检查每个阶段都能跑通（随机权重生成不出语法有效的 MOF）。</li>
+</ul>
+<p><strong>变异检查：测试会失败吗？</strong> 不会失败的测试只是装饰品。下面每个 bug 都被故意植入过，而且必须让对拍测试失败：把 SOS 计入长度；长度每步加 2；冻结的束长度还在增长；按原始分数而不是惩罚后的分数排名；忽略温度；只跑 <code>max_len − 1</code> 步；所有行都读第 0 个样本的编码器记忆；记忆缓存按存活行的个数而不是集合来判断；在最后一个位置而不是下标（非 <code>[PAD]</code> token 个数 − 1）处读输出（改成在最右边的非 <code>[PAD]</code> 位置读也会失败）；导出解码器时漏掉 <code>[PAD]</code> 掩码。十个全部被抓到。第一版测试数据漏掉了其中三个（SOS 计入长度、缓存判断、<code>[PAD]</code> 位置读取），所以现在才放大交叉注意力、加上偏向 <code>[PAD]</code> 的解码器，并检查样本之间确有差异。配置列表看起来有点怪（α = 2 配温度 1.3、一组截断在 5 个 token），也是同样的原因。</p>
+<p><strong>一处坦白的缺口。</strong> Python 会用往返检查 <code>encoder(decoder(s)) == s</code> 拒掉一些 SELFIES 片段。Rust 没有 SELFIES 实现，做不到这一点。我们没有把它藏起来：<code>validator.rs</code> 把这类配体标记为<em>新配体</em>，<code>generate</code> 打印通过的 MOF 里有多少含新配体，语法测试还在 433 条序列上检查：Rust 接受而 Python 拒绝的每一条都含有这样的配体。（这一点普遍成立：库里 248 个 SELFIES 全都能通过 Python 的往返检查，所以没通过的不可能是库内配体。）</p>
+<blockquote>
+<p>📖 <strong>教材对应</strong>：Klabnik &amp; Nichols《The Rust Programming Language》（中文社区译本《Rust 程序设计语言》）<strong>第 11 章 “编写自动化测试”</strong>（单元测试与集成测试、<code>tests/</code> 目录）和<strong>第 16 章 “无畏并发”</strong>（为什么 <code>rayon</code> 在只读元数据上做 <code>par_iter</code> 不会有数据竞争）。金标准（特征）测试：Feathers《Working Effectively with Legacy Code》（Prentice Hall, 2004；中译本《修改代码的艺术》）中讲特征测试的一章。</p>
+</blockquote>
+<h2 id="74-自己复现一遍">7.4 自己复现一遍</h2>
+<pre class="bash"><code># Python 一侧（CPU 就够）
+pip install torch --index-url https://download.pytorch.org/whl/cpu
+pip install lightning transformers &quot;pandas&lt;3&quot; scikit-learn selfies omegaconf einops pyyaml tqdm requests &quot;numpy&lt;2&quot; pytest onnx onnxscript onnxruntime
+python -m pytest -q tests                                              # 21 个 Python 测试
+
+# Rust 一侧
+python egmof-rs/tests/parity/make_fixtures.py onnx /tmp/egmof-parity
+cd egmof-rs
+EGMOF_PARITY_DIR=/tmp/egmof-parity cargo test --release                 # 单元 + 语法 + 束搜索对拍
+cargo run --release -- generate --models-dir /tmp/egmof-parity --num-samples 4 --steps 5 --max-len 48</code></pre>
+<p>换成真实权重：</p>
+<pre class="bash"><code>pip install skl2onnx                      # 不装的话 RF 导出会被跳过，也就没有 pred_value
+python scripts/download_task_ckpt.py      # 从 Zenodo 下载 H2 吸附任务的权重
+python scripts/export_onnx.py             # 写入 egmof-rs/models/
+cd egmof-rs &amp;&amp; cargo run --release -- generate --models-dir models --target 25.0</code></pre>
+<p>请保留默认参数（<code>--max-len 512</code>，DDIM 50 步）。<strong>不要</strong>照搬冒烟测试里的 <code>--max-len 48 --steps 5</code>：40 个金标准库 MOF 里有 21 个超过 48 个 token。用新的默认参数重新测一遍基准表留作习题，而且是一道真正有用的习题。</p>
+<h2 id="习题">习题</h2>
+<ol type="1">
+<li>给解码器导出加上 KV 缓存：每层需要哪些 ONNX 输入和输出？每一步的开销怎么变？</li>
+<li>写一个 Rust 测试，证明 <code>validate_batch</code> 的判定与顺序循环相同。为什么这一点由构造本身就能保证？</li>
+<li>给定初始噪声，DDIM 采样器是确定性的。设计一个实验，测量 DDIM-50 的样本在描述符空间里偏离 DDPM-1000 的样本有多远。（提示：第 6 章的一维 EMD，逐个描述符计算，再按特征重要性加权。）</li>
+</ol>
+<details>
+<summary>
+提示
+</summary>
+<ol type="1">
+<li>每个解码器层：把已生成位置的自注意力 key 和 value（<code>past_key</code>、<code>past_value</code>，形状 <code>[rows, heads, t, head_dim]</code>）作为输入，输出多一个位置（<code>t + 1</code>）的同样张量。编码器记忆的交叉注意力 key/value 在各步之间不变，算一次即可。这样每一步只处理一个新位置：投影 <code>O(1)</code>、注意力 <code>O(t)</code>，而不是 <code>O(t)</code> 和 <code>O(t²)</code>。缓存的位置仍要套上 <code>[PAD]</code> 键掩码；另外每一步之后束会重新排序，缓存也必须按同样的束下标重排。</li>
+<li><code>check</code> 和 <code>decode_token2mof</code> 都是 <code>(seq, &amp;meta)</code> 的纯函数，没有共享的可变状态，所以计算顺序无关紧要；rayon 的有序 <code>par_iter().map().unzip()</code> 会把每个结果写在对应输入的位置上。测试写法：在金标准序列上比较 <code>validate_batch(&amp;seqs, &amp;meta)</code> 与 <code>seqs.iter().map(...)</code> 的结果。</li>
+<li>固定目标值，抽 <code>N</code> 个初始噪声；从同样的噪声出发分别跑 DDIM-50 和 DDPM-1000；对 183 个描述符逐个计算两组 <code>N</code> 个值（在标准化空间里）的一维 EMD，再按重要性加权平均。再拿两次不同随机种子的 DDPM-1000 算同一个数作对照：那是噪声本底，DDIM 真正的“漂移”只是超出本底的部分。</li>
+</ol>
+</details>
+</main></body></html>

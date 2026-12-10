@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>EGMOF 学习指南 · EGMOF Study Guide · EGMOF</title><link rel="stylesheet" href="../../reading.css"></head>
+<body><header><nav aria-label="导航"><a href="../../index.html">EGMOF · 网站首页</a>
+<a href="README.html">章节目录</a><a href="https://github.com/FelixJiashengFu/EGMOF/blob/main/docs/guide/README.md">Markdown 原文</a></nav></header>
+<main><h1 id="egmof-学习指南--egmof-study-guide">EGMOF 学习指南 · EGMOF Study Guide</h1>
+<p>从化学、机器学习和工程三个角度，一章一章读懂 EGMOF，并把每个概念对应到标准教材的章节。 A chapter-by-chapter guide to EGMOF from three angles (chemistry, machine learning, engineering), with every concept mapped to a standard textbook chapter.</p>
+<blockquote>
+<p>本指南是对主 README（<a href="https://github.com/FelixJiashengFu/EGMOF/blob/main/README.md">中文</a> · <a href="https://github.com/FelixJiashengFu/EGMOF/blob/main/README_en.md">English</a>）的补充：README 讲“是什么”（架构、张量形状、论文结果），本指南讲“为什么”和“怎么验证”，附推导、手算例子和习题。 This guide complements the main README: the README says <em>what</em> (architecture, tensor shapes, paper results); the guide explains <em>why</em> and <em>how to check it</em>, with derivations, worked examples and exercises.</p>
+</blockquote>
+<h2 id="章节--chapters">章节 · Chapters</h2>
+<div class="table-scroll"><table>
+<colgroup>
+<col style="width: 20%" />
+<col style="width: 20%" />
+<col style="width: 20%" />
+<col style="width: 20%" />
+<col style="width: 20%" />
+</colgroup>
+<thead>
+<tr>
+<th>#</th>
+<th>中文</th>
+<th>English</th>
+<th>你会学到 · You will learn</th>
+<th>主要代码 · Main code</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td><a href="zh/01-mof-chemistry.html">MOF：带语法的乐高</a></td>
+<td><a href="en/01-mof-chemistry.html">MOFs as LEGO with a grammar</a></td>
+<td>拓扑、构筑块、配位数规则；读懂 <code>pcu+N101+E1</code> · topology, building blocks, the CN rule</td>
+<td><code>desc2mof/dataset.py</code>, <code>utils.py</code></td>
+</tr>
+<tr>
+<td>2</td>
+<td><a href="zh/02-descriptors.html">183 个数代表一个晶体</a></td>
+<td><a href="en/02-descriptors.html">183 numbers for a crystal</a></td>
+<td>手算 RAC、Zeo++ 孔道描述符、标准化与 27 个零方差列 · RACs by hand, pore descriptors, scaling</td>
+<td><code>descriptors/</code>, <code>Scaler</code></td>
+</tr>
+<tr>
+<td>3</td>
+<td><a href="zh/03-diffusion-prop2desc.html">Prop2Desc：扩散模型</a></td>
+<td><a href="en/03-diffusion-prop2desc.html">Prop2Desc: diffusion</a></td>
+<td>DDPM 三个公式的推导与代码对应、条件注入、DDIM · DDPM derivation, conditioning, DDIM</td>
+<td><code>prop2desc/</code></td>
+</tr>
+<tr>
+<td>4</td>
+<td><a href="zh/04-transformer-desc2mof.html">Desc2MOF：把数字翻译成配方</a></td>
+<td><a href="en/04-transformer-desc2mof.html">Desc2MOF: translation</a></td>
+<td>编码器–解码器、SELFIES、手算束搜索与长度惩罚 · seq2seq, SELFIES, beam search by hand</td>
+<td><code>desc2mof/model.py</code></td>
+</tr>
+<tr>
+<td>5</td>
+<td><a href="zh/05-mof2desc-wmse-rf.html">MOF2Desc、WMSE 与随机森林</a></td>
+<td><a href="en/05-mof2desc-wmse-rf.html">MOF2Desc, WMSE, random forest</a></td>
+<td>反向验证、加权 MSE 选束、<code>pred_value</code> 的含义 · inverse model, selection, RF caveats</td>
+<td><code>generate.py</code>, <code>mof2desc/</code></td>
+</tr>
+<tr>
+<td>6</td>
+<td><a href="zh/06-evaluation-adsorption.html">评价：吸附、GCMC 与生成指标</a></td>
+<td><a href="en/06-evaluation-adsorption.html">Evaluation: adsorption, GCMC, metrics</a></td>
+<td>吸附与 GCMC、有效率/命中率/新颖性的陷阱、EMD · adsorption, GCMC, metric traps, EMD</td>
+<td>paper Figs. 2–6</td>
+</tr>
+<tr>
+<td>7</td>
+<td><a href="zh/07-rust-engine.html">egmof-rs：忠实移植并证明它</a></td>
+<td><a href="en/07-rust-engine.html">egmof-rs: porting faithfully</a></td>
+<td>Python↔︎Rust 对照、ONNX 边界、金标准对拍与变异测试 · Python↔︎Rust map, ONNX boundary, parity testing</td>
+<td><code>egmof-rs/</code></td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>教材对应总表 · Full textbook map: <a href="TEXTBOOKS.html">TEXTBOOKS.md</a></strong></p>
+<p><strong>外部资料 · External context: <a href="../RELATED_WORK.html">相关工作与生态</a> · <a href="../RELATED_WORK_en.html">Related work and ecosystem</a></strong></p>
+<h2 id="两个贯穿全流程的算例--two-worked-investigations">两个贯穿全流程的算例 · Two worked investigations</h2>
+<div class="table-scroll"><table>
+<colgroup>
+<col style="width: 33%" />
+<col style="width: 33%" />
+<col style="width: 33%" />
+</colgroup>
+<thead>
+<tr>
+<th>问题 · Question</th>
+<th>中文</th>
+<th>English</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>目标储氢量如何影响采样、词元概率与最终排序？</td>
+<td><a href="model-derivations.html">从目标到选束</a></td>
+<td><a href="model-derivations_en.html">From target to selected beam</a></td>
+</tr>
+<tr>
+<td>如何从 CIF 读出配位、晶胞体积和每升吸附量？</td>
+<td><a href="structure-and-adsorption.html">晶体与吸附</a></td>
+<td><a href="structure-and-adsorption_en.html">Structure and adsorption</a></td>
+</tr>
+</tbody>
+</table></div>
+<p><a href="https://felixjiashengfu.github.io/EGMOF/">交互网站 · Interactive site</a> · <a href="../ARCHITECTURE.html">架构与完整文件树 · Architecture and file tree</a></p>
+<h2 id="怎么读--how-to-read">怎么读 · How to read</h2>
+<ul>
+<li><strong>化学背景的读者</strong>：1 → 2 → 6 精读，3–5 先看每章开头的“目标”和手算例子。 <em>Chemists</em>: read 1, 2, 6 closely; skim 3–5 via the goals and worked examples.</li>
+<li><strong>机器学习背景的读者</strong>：1 → 3 → 4 → 5，第 2 章看 2.4 节（标准化）即可。 <em>ML readers</em>: 1, 3, 4, 5; from Chapter 2 read §2.4 on scaling.</li>
+<li><strong>想改代码 / 跑 Rust 的读者</strong>：先读第 7 章，再按需回看。 <em>Engineers</em>: start with Chapter 7 and follow its links back.</li>
+</ul>
+<p>每章末尾有习题和提示。代码片段只需要 Python 标准库或 numpy；涉及模型的部分用 CPU 版 PyTorch 即可，不需要下载权重。 Each chapter ends with exercises and hints. Snippets need only the standard library or numpy; model-related ones run on CPU PyTorch without checkpoints.</p>
+<h2 id="先修--prerequisites">先修 · Prerequisites</h2>
+<p>线性代数和概率的基础（高斯分布、期望）、Python；化学方面只需要知道配位键和电负性。 Basic linear algebra and probability (Gaussians, expectations), Python; for chemistry, just coordination bonds and electronegativity.</p>
+<h2 id="致谢与许可--credits-and-license">致谢与许可 · Credits and license</h2>
+<p>EGMOF 的模型与论文属于原作者（Han, Kang <em>et al.</em>, <em>Nat. Commun.</em> 2026; <a href="https://arxiv.org/abs/2511.03122">arXiv:2511.03122</a>；上游仓库 <a href="https://github.com/Yeonghun1675/EGMOF">Yeonghun1675/EGMOF</a>，MIT 许可）。论文配图为 <a href="https://creativecommons.org/licenses/by-nc-nd/4.0/">CC BY-NC-ND 4.0</a>。本指南由 <a href="https://github.com/FelixJiashengFu"><span class="citation" data-cites="FelixJiashengFu">@FelixJiashengFu</span></a> 的 fork 维护，随仓库以 MIT 许可发布。 EGMOF’s models and paper belong to the original authors (Han, Kang <em>et al.</em>, <em>Nat. Commun.</em> 2026; <a href="https://arxiv.org/abs/2511.03122">arXiv:2511.03122</a>; upstream repository <a href="https://github.com/Yeonghun1675/EGMOF">Yeonghun1675/EGMOF</a>, MIT-licensed); the paper figures are <a href="https://creativecommons.org/licenses/by-nc-nd/4.0/">CC BY-NC-ND 4.0</a>. This guide is maintained in the fork by <span class="citation" data-cites="FelixJiashengFu">@FelixJiashengFu</span> and released under the repository’s MIT license.</p>
+</main></body></html>

@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>教材对应表 · Textbook map · EGMOF</title><link rel="stylesheet" href="../../reading.css"></head>
+<body><header><nav aria-label="导航"><a href="../../index.html">EGMOF · 网站首页</a>
+<a href="README.html">章节目录</a><a href="https://github.com/FelixJiashengFu/EGMOF/blob/main/docs/guide/TEXTBOOKS.md">Markdown 原文</a></nav></header>
+<main><h1 id="教材对应表--textbook-map">教材对应表 · Textbook map</h1>
+<blockquote>
+<p>返回 / Back: <a href="README.html">README.md</a></p>
+</blockquote>
+<p>每一行把 EGMOF 里的一个概念对应到：论文或代码中的位置、标准教材的章节、以及本指南的章节。章节号按表中注明的版本；没有把握的地方只写章节主题，不编造章节号。 Each row maps one EGMOF concept to where it lives in the paper/code, the textbook chapter that teaches it, and the chapter of this guide. Chapter numbers refer to the editions listed below; where an edition’s numbering is uncertain or varies, only the chapter topic is given.</p>
+<h2 id="1-概念--教材--concept--textbook">1. 概念 → 教材 · Concept → textbook</h2>
+<div class="table-scroll"><table>
+<colgroup>
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+<col style="width: 25%" />
+</colgroup>
+<thead>
+<tr>
+<th>概念 Concept</th>
+<th>代码 / 论文位置 Code / paper</th>
+<th>教材章节 Textbook chapter</th>
+<th>本指南 Guide</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>MOF、次级构筑单元 SBU · MOFs, secondary building units</td>
+<td><code>builder/</code>, PORMAKE names</td>
+<td>Yaghi–Kalmutzki–Diercks [R1], chapters on SBUs; Housecroft–Sharpe [R3], d-block coordination chapters</td>
+<td><a href="en/01-mof-chemistry.html">Ch. 1</a> · <a href="zh/01-mof-chemistry.html">第 1 章</a></td>
+</tr>
+<tr>
+<td>网络拓扑与 RCSR 符号 · Nets, RCSR symbols</td>
+<td><code>topology.txt</code>, <code>mof_topo_cn_dict.pkl</code></td>
+<td>[R1] topology chapters; O’Keeffe <em>et al.</em> [P1], [P2]; Batten–Neville–Turner [R2]</td>
+<td>Ch. 1 · 第 1 章</td>
+</tr>
+<tr>
+<td>配位数规则 · Coordination-number rule</td>
+<td><code>is_valid</code> (<code>desc2mof/utils.py</code>), <code>validator.rs</code></td>
+<td>[R3] coordination numbers &amp; geometries</td>
+<td>Ch. 1 · 第 1 章</td>
+</tr>
+<tr>
+<td>自相关描述符 RAC · Autocorrelation descriptors</td>
+<td><code>descriptors/get_all_descriptors.py</code></td>
+<td>Todeschini–Consonni [C1] “autocorrelation”; Leach–Gillet [C2] <strong>Ch. 3</strong>; Gasteiger–Engel [C3] descriptor chapter; Janet–Kulik [P3]; Moosavi <em>et al.</em> [P4]</td>
+<td><a href="en/02-descriptors.html">Ch. 2</a> · <a href="zh/02-descriptors.html">第 2 章</a></td>
+</tr>
+<tr>
+<td>孔道几何（Zeo++）· Pore geometry</td>
+<td><code>cif_to_zeo</code></td>
+<td>Rouquerol <em>et al.</em> [A2] surface area &amp; pore size chapters; Willems <em>et al.</em> [P5]</td>
+<td>Ch. 2 · 第 2 章</td>
+</tr>
+<tr>
+<td>标准化与 eps · Standardisation and eps</td>
+<td><code>Scaler</code> classes, <code>metadata.rs</code></td>
+<td>Goodfellow–Bengio–Courville [D3] <strong>Ch. 8</strong>; ISLR [S2] <strong>Ch. 6, Ch. 12</strong></td>
+<td>Ch. 2 · 第 2 章</td>
+</tr>
+<tr>
+<td>前向加噪、重参数化 · Forward process, reparameterisation</td>
+<td><code>BetaScheduler.q_sample</code></td>
+<td>Prince [D1] <strong>Ch. 18</strong>; Bishop–Bishop [D2] <strong>Ch. 20</strong>; Murphy [D4] <strong>Ch. 25</strong></td>
+<td><a href="en/03-diffusion-prop2desc.html">Ch. 3</a> · <a href="zh/03-diffusion-prop2desc.html">第 3 章</a></td>
+</tr>
+<tr>
+<td>高斯条件分布（后验均值方差）· Gaussian conditioning</td>
+<td><code>sigmas</code> in <code>scheduler.py</code></td>
+<td>Bishop PRML [S3] <strong>§2.3</strong></td>
+<td>Ch. 3 · 第 3 章</td>
+</tr>
+<tr>
+<td>变分下界、KL 散度 · ELBO, KL divergence</td>
+<td><code>diffusion_loss</code></td>
+<td>[D1] <strong>Ch. 17–18</strong>; Cover–Thomas [S4] <strong>Ch. 2</strong></td>
+<td>Ch. 3 · 第 3 章</td>
+</tr>
+<tr>
+<td>DDIM 确定性采样 · DDIM</td>
+<td><code>diffusion.rs::ddim_update</code></td>
+<td>[D1] <strong>Ch. 18</strong> (faster samplers); Song <em>et al.</em> [P8]</td>
+<td>Ch. 3 · 第 3 章</td>
+</tr>
+<tr>
+<td>1D U-Net、FiLM 条件 · 1-D U-Net, FiLM</td>
+<td><code>prop2desc/unet.py</code></td>
+<td>[D1] <strong>Ch. 11</strong> (residual nets), <strong>Ch. 18</strong>; [D2] <strong>Ch. 20</strong></td>
+<td>Ch. 3 · 第 3 章</td>
+</tr>
+<tr>
+<td>编码器–解码器 Transformer · Encoder–decoder Transformer</td>
+<td><code>desc2mof/model.py</code></td>
+<td>[D1] <strong>Ch. 12</strong>; [D2] <strong>Ch. 12</strong>; D2L [D5] <strong>Ch. 11</strong>; Vaswani <em>et al.</em> [P10]</td>
+<td><a href="en/04-transformer-desc2mof.html">Ch. 4</a> · <a href="zh/04-transformer-desc2mof.html">第 4 章</a></td>
+</tr>
+<tr>
+<td>教师强制、因果掩码 · Teacher forcing, causal mask</td>
+<td><code>make_target_data</code>, <code>training_step</code></td>
+<td>[D5] <strong>§10.6–10.7</strong>; [D3] <strong>Ch. 10</strong></td>
+<td>Ch. 4 · 第 4 章</td>
+</tr>
+<tr>
+<td>束搜索、长度惩罚 · Beam search, length penalty</td>
+<td><code>generate_beam</code>, <code>beam.rs</code></td>
+<td>[D5] <strong>§10.8</strong>; Jurafsky–Martin [D6] machine-translation chapter; Wu <em>et al.</em> [P11] §7</td>
+<td>Ch. 4 · 第 4 章</td>
+</tr>
+<tr>
+<td>SMILES / SELFIES 分子字符串 · Molecular strings</td>
+<td><code>selfies.txt</code>, <code>bb2selfies.pkl</code></td>
+<td>[C2] <strong>Ch. 1</strong>; [C3] representation chapter; Weininger [P12]; Krenn <em>et al.</em> [P13]</td>
+<td>Ch. 4 · 第 4 章</td>
+</tr>
+<tr>
+<td>仅编码器回归、CLS 池化 · Encoder-only regression, CLS pooling</td>
+<td><code>mof2desc/model/model.py</code></td>
+<td>[D1] <strong>Ch. 12</strong>; [D2] <strong>Ch. 12</strong></td>
+<td><a href="en/05-mof2desc-wmse-rf.html">Ch. 5</a> · <a href="zh/05-mof2desc-wmse-rf.html">第 5 章</a></td>
+</tr>
+<tr>
+<td>循环一致性 / 重构误差 · Cycle consistency, reconstruction</td>
+<td>WMSE selection</td>
+<td>[D1] <strong>Ch. 17</strong>; [D2] <strong>Ch. 19</strong></td>
+<td>Ch. 5 · 第 5 章</td>
+</tr>
+<tr>
+<td>随机森林与特征重要性 · Random forests, importance</td>
+<td><code>sk_model</code>, <code>feature_importances</code></td>
+<td>ESL [S1] <strong>§9.2, Ch. 15 (§15.3.2)</strong>; ISLR [S2] <strong>Ch. 8</strong>; 周志华 [Z1] <strong>第 4、8 章</strong>; Breiman [P14]; Strobl <em>et al.</em> [P15]</td>
+<td>Ch. 5 · 第 5 章</td>
+</tr>
+<tr>
+<td>吸附等温线 · Adsorption isotherms</td>
+<td>H₂ labels</td>
+<td>Atkins [A1] surface-processes chapter; [A2]; Ruthven [A3]; 天大《物理化学》[Z2] 界面现象</td>
+<td><a href="en/06-evaluation-adsorption.html">Ch. 6</a> · <a href="zh/06-evaluation-adsorption.html">第 6 章</a></td>
+</tr>
+<tr>
+<td>巨正则蒙特卡洛 GCMC</td>
+<td>RASPA labels, paper Fig. 2</td>
+<td>Frenkel–Smit [A4] <strong>Ch. 3, Ch. 5 (§5.6)</strong>; [S3] <strong>Ch. 11</strong></td>
+<td>Ch. 6 · 第 6 章</td>
+</tr>
+<tr>
+<td>推土机距离 EMD · Earth Mover’s distance</td>
+<td>paper Fig. 5</td>
+<td>Peyré–Cuturi [S5] Wasserstein chapters</td>
+<td>Ch. 6 · 第 6 章</td>
+</tr>
+<tr>
+<td>测试、并发 · Testing, concurrency</td>
+<td><code>egmof-rs/tests</code>, <code>rayon</code></td>
+<td>Rust Book [E1] <strong>Ch. 11, Ch. 16</strong>; Feathers [E2] characterisation tests</td>
+<td><a href="en/07-rust-engine.html">Ch. 7</a> · <a href="zh/07-rust-engine.html">第 7 章</a></td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="2-书目--bibliography">2. 书目 · Bibliography</h2>
+<p><strong>Reticular &amp; inorganic chemistry</strong> - [R1] O. M. Yaghi, M. J. Kalmutzki, C. S. Diercks, <em>Introduction to Reticular Chemistry: Metal-Organic Frameworks and Covalent Organic Frameworks</em>, Wiley-VCH, 2019. - [R2] S. R. Batten, S. M. Neville, D. R. Turner, <em>Coordination Polymers: Design, Analysis and Application</em>, RSC Publishing, 2009. - [R3] C. E. Housecroft, A. G. Sharpe, <em>Inorganic Chemistry</em>, 5th ed., Pearson, 2018.</p>
+<p><strong>Chemoinformatics</strong> - [C1] R. Todeschini, V. Consonni, <em>Molecular Descriptors for Chemoinformatics</em>, 2nd ed., Wiley-VCH, 2009. - [C2] A. R. Leach, V. J. Gillet, <em>An Introduction to Chemoinformatics</em>, rev. ed., Springer, 2007. - [C3] J. Gasteiger, T. Engel (eds.), <em>Chemoinformatics: A Textbook</em>, Wiley-VCH, 2003.</p>
+<p><strong>Deep learning</strong> - [D1] S. J. D. Prince, <em>Understanding Deep Learning</em>, MIT Press, 2023 (free at udlbook.github.io). - [D2] C. M. Bishop, H. Bishop, <em>Deep Learning: Foundations and Concepts</em>, Springer, 2024. - [D3] I. Goodfellow, Y. Bengio, A. Courville, <em>Deep Learning</em>, MIT Press, 2016. - [D4] K. P. Murphy, <em>Probabilistic Machine Learning: Advanced Topics</em>, MIT Press, 2023. - [D5] A. Zhang, Z. C. Lipton, M. Li, A. J. Smola, <em>Dive into Deep Learning</em>, Cambridge University Press, 2023. Section numbers follow this print edition (free online at en-v2.d2l.ai; the current d2l.ai site is renumbered). 中文版《动手学深度学习》（第 2 版，zh.d2l.ai）章节号不同：§10.6–10.8 对应 §9.6–9.8，第 11 章对应第 10 章“注意力机制”。 - [D6] D. Jurafsky, J. H. Martin, <em>Speech and Language Processing</em>, 3rd ed. draft (chapter numbers vary between drafts).</p>
+<p><strong>Statistics &amp; information theory</strong> - [S1] T. Hastie, R. Tibshirani, J. Friedman, <em>The Elements of Statistical Learning</em>, 2nd ed., Springer, 2009. - [S2] G. James, D. Witten, T. Hastie, R. Tibshirani, <em>An Introduction to Statistical Learning</em>, 2nd ed., Springer, 2021. - [S3] C. M. Bishop, <em>Pattern Recognition and Machine Learning</em>, Springer, 2006. - [S4] T. M. Cover, J. A. Thomas, <em>Elements of Information Theory</em>, 2nd ed., Wiley, 2006. - [S5] G. Peyré, M. Cuturi, <em>Computational Optimal Transport</em>, Now Publishers, 2019.</p>
+<p><strong>Adsorption &amp; simulation</strong> - [A1] P. Atkins, J. de Paula, <em>Physical Chemistry</em> (any recent edition; adsorption is in the chapter on processes at solid surfaces). - [A2] F. Rouquerol, J. Rouquerol, K. S. W. Sing, P. Llewellyn, G. Maurin, <em>Adsorption by Powders and Porous Solids</em>, 2nd ed., Academic Press, 2014. - [A3] D. M. Ruthven, <em>Principles of Adsorption and Adsorption Processes</em>, Wiley, 1984. - [A4] D. Frenkel, B. Smit, <em>Understanding Molecular Simulation</em>, 2nd ed., Academic Press, 2002.</p>
+<p><strong>中文教材 · Chinese-language textbooks</strong> - [Z1] 周志华，《机器学习》，清华大学出版社，2016（第 4 章 决策树；第 8 章 集成学习，§8.3 Bagging 与随机森林）。 - [Z2] 天津大学物理化学教研室 编，《物理化学》，高等教育出版社（“界面现象”一章讲吸附与等温线；章号随版本不同）。 - 常用中译本 · Chinese translations: [D5]《动手学深度学习》（章节号与英文版不同，见 [D5] 条目）；[A1]《物理化学》（Atkins）；[A4]《分子模拟：从算法到应用》；[E1]《Rust 程序设计语言》（社区译本）；[E2]《修改代码的艺术》。</p>
+<p><strong>Software engineering</strong> - [E1] S. Klabnik, C. Nichols, <em>The Rust Programming Language</em>, No Starch Press (doc.rust-lang.org/book). - [E2] M. Feathers, <em>Working Effectively with Legacy Code</em>, Prentice Hall, 2004.</p>
+<p><strong>Papers</strong> - [P0] S. Han, Y. Kang <em>et al.</em>, “EGMOF: Efficient Generation of Metal-Organic Frameworks Using a Hybrid Diffusion-Transformer Architecture”, <em>Nat. Commun.</em> (2026); arXiv:2511.03122. - [P1] M. O’Keeffe, M. A. Peskov, S. J. Ramsden, O. M. Yaghi, <em>Acc. Chem. Res.</em> <strong>41</strong>, 1782 (2008) — RCSR. - [P2] M. O’Keeffe, O. M. Yaghi, <em>Chem. Rev.</em> <strong>112</strong>, 675 (2012) — deconstructing MOFs into nets. - [P3] J. P. Janet, H. J. Kulik, <em>J. Phys. Chem. A</em> <strong>121</strong>, 8939 (2017) — revised autocorrelations. - [P4] S. M. Moosavi <em>et al.</em>, <em>Nat. Commun.</em> <strong>11</strong>, 4068 (2020) — RACs for MOFs. - [P5] T. F. Willems <em>et al.</em>, <em>Microporous Mesoporous Mater.</em> <strong>149</strong>, 134 (2012) — Zeo++. - [P6] S. Lee <em>et al.</em>, <em>ACS Appl. Mater. Interfaces</em> <strong>13</strong>, 23647 (2021) — PORMAKE. - [P7] J. Ho, A. Jain, P. Abbeel, NeurIPS 2020 — DDPM. - [P8] J. Song, C. Meng, S. Ermon, ICLR 2021 — DDIM. - [P9] A. Nichol, P. Dhariwal, ICML 2021 — improved DDPM, cosine schedule. - [P10] A. Vaswani <em>et al.</em>, NeurIPS 2017 — Transformer. - [P11] Y. Wu <em>et al.</em>, arXiv:1609.08144 (2016) — GNMT, length penalty. - [P12] D. Weininger, <em>J. Chem. Inf. Comput. Sci.</em> <strong>28</strong>, 31 (1988) — SMILES. - [P13] M. Krenn <em>et al.</em>, <em>Mach. Learn.: Sci. Technol.</em> <strong>1</strong>, 045024 (2020) — SELFIES. - [P14] L. Breiman, <em>Mach. Learn.</em> <strong>45</strong>, 5 (2001) — random forests. - [P15] C. Strobl <em>et al.</em>, <em>BMC Bioinformatics</em> <strong>8</strong>, 25 (2007) — importance bias.</p>
+</main></body></html>

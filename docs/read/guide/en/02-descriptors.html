@@ -1,0 +1,226 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Chapter 2 · 183 numbers that stand in for a crystal · EGMOF</title><link rel="stylesheet" href="../../../reading.css"></head>
+<body><header><nav aria-label="Navigation"><a href="../../../index.html">EGMOF · Site home</a>
+<a href="../README.html">Chapter index</a><a href="https://github.com/FelixJiashengFu/EGMOF/blob/main/docs/guide/en/02-descriptors.md">Markdown source</a></nav></header>
+<main><h1 id="chapter-2--183-numbers-that-stand-in-for-a-crystal">Chapter 2 · 183 numbers that stand in for a crystal</h1>
+<blockquote>
+<p>中文版: <a href="../zh/02-descriptors.html">../zh/02-descriptors.md</a> · Index: <a href="../README.html">../README.md</a></p>
+</blockquote>
+<p><strong>Goals</strong></p>
+<ol type="1">
+<li>Compute a revised autocorrelation (RAC) by hand and say what it measures.</li>
+<li>Explain the 7 Zeo++ pore descriptors physically.</li>
+<li>Understand why <em>standardisation</em> (z-scores) and its tiny <code>eps = 1e-6</code> matter, including the 27 columns whose standard deviation is exactly zero.</li>
+</ol>
+<p>EGMOF never lets a neural network see atoms. Every MOF is summarised by a fixed, ordered vector of <strong>183 descriptors</strong> (<code>src/egmof/desc2mof/data/feature_name.txt</code>): <strong>176 RACs</strong> that encode chemistry and <strong>7 Zeo++ features</strong> that encode pore geometry. The descriptor vector is the “interlingua” between the property model (Chapter 3) and the structure model (Chapter 4).</p>
+<hr />
+<h2 id="21-autocorrelation-on-a-molecular-graph">2.1 Autocorrelation on a molecular graph</h2>
+<p>Treat the crystal as a graph: atoms are vertices, bonds are edges, and <code>d_ij</code> is the number of bonds on the shortest path between atoms <code>i</code> and <code>j</code>. Give every atom a scalar property <code>p_i</code> (electronegativity, nuclear charge, …). The classic <strong>Moreau–Broto autocorrelation</strong> at depth <code>d</code> is</p>
+<pre><code>P_d = Σ_i Σ_j  p_i · p_j · δ(d_ij, d)</code></pre>
+<p>i.e. “add up the property products of all atom pairs that are exactly <code>d</code> bonds apart”. Depth 0 is each atom with itself; depth 1 is bonded pairs; and so on.</p>
+<p><strong>Revised</strong> autocorrelations (Janet &amp; Kulik, <em>J. Phys. Chem. A</em> <strong>121</strong>, 8939 (2017)) make two changes that suit transition-metal chemistry:</p>
+<ul>
+<li>the outer sum runs only over a <strong>start scope</strong> <code>S</code> (e.g. the metal centres), so the descriptor focuses on the chemically important part;</li>
+<li>a <strong>difference</strong> variant measures contrast rather than product:</li>
+</ul>
+<pre><code>P_d(S, p) = Σ_{i∈S} Σ_{j}  p_i · p_j      · δ(d_ij, d)
+D_d(S, p) = Σ_{i∈S} Σ_{j} (p_i − p_j)    · δ(d_ij, d)</code></pre>
+<p>(For MOFs, molSimplify divides the <code>mc</code> sums by the number of metal atoms and averages the other scopes over linkers or SBUs. That is why <code>mc-I-0-all</code> is exactly 1 for every MOF, see §2.4.)</p>
+<h3 id="worked-example">Worked example</h3>
+<p>Take the fragment Zn–O–C with Pauling electronegativities χ(Zn) = 1.65, χ(O) = 3.44, χ(C) = 2.55, and start scope S = {Zn}:</p>
+<div class="table-scroll"><table>
+<thead>
+<tr>
+<th>depth <code>d</code></th>
+<th>pairs <code>(i∈S, j)</code></th>
+<th><code>P_d(S, χ)</code></th>
+<th><code>D_d(S, χ)</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>0</td>
+<td>(Zn, Zn)</td>
+<td>1.65² = <strong>2.72</strong></td>
+<td>1.65 − 1.65 = <strong>0</strong></td>
+</tr>
+<tr>
+<td>1</td>
+<td>(Zn, O)</td>
+<td>1.65 × 3.44 = <strong>5.68</strong></td>
+<td>1.65 − 3.44 = <strong>−1.79</strong></td>
+</tr>
+<tr>
+<td>2</td>
+<td>(Zn, C)</td>
+<td>1.65 × 2.55 = <strong>4.21</strong></td>
+<td>1.65 − 2.55 = <strong>−0.90</strong></td>
+</tr>
+</tbody>
+</table></div>
+<p>Two lessons: (i) <code>D_0</code> is identically zero for every molecule, so it carries no information; (ii) the negative <code>D_1</code> says “the metal is bound to something much more electronegative”, which is chemically the statement “Zn is coordinated by oxygen”.</p>
+<pre class="python"><code># check it yourself (pure Python)
+chi = {&quot;Zn&quot;: 1.65, &quot;O&quot;: 3.44, &quot;C&quot;: 2.55}
+path = [&quot;Zn&quot;, &quot;O&quot;, &quot;C&quot;]               # d(Zn, path[k]) = k
+P = [chi[&quot;Zn&quot;] * chi[a] for a in path]
+D = [chi[&quot;Zn&quot;] - chi[a] for a in path]
+print([round(x, 2) for x in P], [round(x, 2) for x in D])</code></pre>
+<blockquote>
+<p>📖 <strong>Textbook link.</strong> Autocorrelation descriptors: Todeschini &amp; Consonni, <em>Molecular Descriptors for Chemoinformatics</em> (Wiley-VCH, 2009), entry “autocorrelation descriptors”; Leach &amp; Gillet, <em>An Introduction to Chemoinformatics</em> (Springer, rev. ed. 2007), Ch. 3 “Molecular Descriptors”; Gasteiger &amp; Engel (eds.), <em>Chemoinformatics: A Textbook</em> (Wiley-VCH, 2003), the chapter on calculating structure descriptors. MOF-specific RACs: Moosavi <em>et al.</em>, <em>Nat. Commun.</em> <strong>11</strong>, 4068 (2020).</p>
+</blockquote>
+<h2 id="22-the-176-racs-in-egmof">2.2 The 176 RACs in EGMOF</h2>
+<p>The column names follow <code>{scope}-{property}-{depth}-all</code>, e.g. <code>mc-chi-1-all</code>, <code>D_lc-Z-2-all</code>, except the 20 linker columns <code>f-lig-{property}-{depth}</code> (e.g. <code>f-lig-chi-0</code>), which have no <code>-all</code> suffix:</p>
+<div class="table-scroll"><table style="width:100%;">
+<colgroup>
+<col style="width: 16%" />
+<col style="width: 16%" />
+<col style="width: 16%" />
+<col style="width: 16%" />
+<col style="width: 16%" />
+<col style="width: 16%" />
+</colgroup>
+<thead>
+<tr>
+<th>Scope prefix</th>
+<th>Meaning</th>
+<th>Product / difference</th>
+<th>Properties</th>
+<th>Depths</th>
+<th>Count</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>f-*-all</code></td>
+<td>whole metal SBU (full-scope RACs on each SBU graph, averaged over SBUs; molSimplify’s <code>f-sbu-*</code>)</td>
+<td>P</td>
+<td>χ, Z, I, T, S</td>
+<td>0–3</td>
+<td>20</td>
+</tr>
+<tr>
+<td><code>mc</code>, <code>D_mc</code></td>
+<td>metal centres</td>
+<td>P + D</td>
+<td>χ, Z, I, T, S</td>
+<td>0–3</td>
+<td>40</td>
+</tr>
+<tr>
+<td><code>f-lig-*</code></td>
+<td>whole linker (averaged over linkers; molSimplify’s <code>f-link-*</code>)</td>
+<td>P</td>
+<td>χ, Z, I, T, S</td>
+<td>0–3</td>
+<td>20</td>
+</tr>
+<tr>
+<td><code>lc</code>, <code>D_lc</code></td>
+<td>linker atoms that bind the metal</td>
+<td>P + D</td>
+<td>χ, Z, I, T, S, α</td>
+<td>0–3</td>
+<td>48</td>
+</tr>
+<tr>
+<td><code>func</code>, <code>D_func</code></td>
+<td>functional groups</td>
+<td>P + D</td>
+<td>χ, Z, I, T, S, α</td>
+<td>0–3</td>
+<td>48</td>
+</tr>
+</tbody>
+</table></div>
+<p>Properties: χ electronegativity, Z nuclear charge, I identity (<code>p = 1</code>, so <code>P_d</code> just counts pairs), T topology (coordination number of the atom), S covalent radius, α polarisability. 20 + 40 + 20 + 48 + 48 = 176. They are computed by <code>molSimplify</code> inside <code>src/egmof/descriptors/get_all_descriptors.py</code>.</p>
+<h2 id="23-the-7-pore-descriptors-zeo">2.3 The 7 pore descriptors (Zeo++)</h2>
+<p>Zeo++ (Willems <em>et al.</em>, <em>Microporous Mesoporous Mater.</em> <strong>149</strong>, 134 (2012)) computes <code>sa</code> and <code>vf</code> by Monte-Carlo sampling with a spherical probe of radius 1.2 Å (<code>-sa</code> / <code>-vol 1.2 1.2 N</code>), reads <code>cv</code> and <code>density</code> from the cell, and gets <code>di</code>, <code>df</code> and <code>dif</code> from the Voronoi network of the pore space (<code>-res</code>, no probe):</p>
+<div class="table-scroll"><table>
+<colgroup>
+<col style="width: 33%" />
+<col style="width: 33%" />
+<col style="width: 33%" />
+</colgroup>
+<thead>
+<tr>
+<th>Column</th>
+<th>Meaning</th>
+<th>Why a chemist cares</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>sa</code></td>
+<td>accessible surface area per volume (m² cm⁻³, Zeo++ <code>ASA_m^2/cm^3</code>)</td>
+<td>more surface → more adsorption sites</td>
+</tr>
+<tr>
+<td><code>cv</code></td>
+<td>unit-cell volume (Å³)</td>
+<td>normalises everything else</td>
+</tr>
+<tr>
+<td><code>density</code></td>
+<td>crystal density (g cm⁻³)</td>
+<td>converts gravimetric ↔︎ volumetric uptake</td>
+</tr>
+<tr>
+<td><code>vf</code></td>
+<td>void fraction</td>
+<td>how much of the crystal is empty</td>
+</tr>
+<tr>
+<td><code>di</code></td>
+<td>largest included sphere (Å)</td>
+<td>size of the biggest cavity</td>
+</tr>
+<tr>
+<td><code>df</code></td>
+<td>largest free sphere (Å)</td>
+<td>biggest molecule that can <em>diffuse through</em></td>
+</tr>
+<tr>
+<td><code>dif</code></td>
+<td>largest included sphere along the free path (Å)</td>
+<td>cavity size along that path</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>Units are part of the descriptor.</strong> Zeo++ prints the surface area three ways on one line (<code>ASA_A^2</code> per cell, <code>ASA_m^2/cm^3</code>, <code>ASA_m^2/g</code>). The training data use m² cm⁻³: <code>sa</code> in <code>mean_all.csv</code> is 1769 ± 783, an intensive quantity, whereas a per-cell area would spread like <code>cv</code> (20568 ± 20991 Å³). Until this guide’s companion PR, <code>get_all_descriptors.py</code> stored the per-cell value, which is off by the factor <code>cv / 10⁴ Å³</code> and so differs from cell to cell. Descriptors computed from new CIFs (for example when training Prop2Desc on your own data) would have reached the models in the wrong unit.</p>
+<p>For volumetric H₂ uptake (g/L) at 77 K and 5 bar, Fig. 5c of the paper shows that <code>vf</code> and <code>sa</code> are the descriptors the diffusion model shifts most (Region 1: high feature importance and high EMD). Fig. 5a shows the direction, which surprises many readers: the generated void fraction <em>falls</em> as the target rises (median ≈ 0.73 at 10 g/L, ≈ 0.49 at 20 g/L, ≈ 0.28 at 30 g/L). Volumetric capacity counts molecules per litre of crystal, so the model moves towards denser frameworks with small pores rather than the emptiest ones.</p>
+<blockquote>
+<p>📖 <strong>Textbook link.</strong> Pore-size and surface-area concepts: Rouquerol, Rouquerol, Sing, Llewellyn &amp; Maurin, <em>Adsorption by Powders and Porous Solids</em> (Academic Press, 2nd ed. 2014), the chapters on surface area and pore size.</p>
+</blockquote>
+<h2 id="24-standardisation-and-the-27-constant-columns">2.4 Standardisation, and the 27 constant columns</h2>
+<p>Descriptors live on wildly different scales (<code>cv</code> ~ 10⁴ Å³, <code>vf</code> ∈ [0, 1]). Before any network sees them, each column is z-scored with the training mean and standard deviation:</p>
+<pre><code>x_scaled = (x − mean) / (std + eps),     eps = 1e-6</code></pre>
+<p>Look at <code>src/egmof/desc2mof/data/std_all.csv</code> and you will find <strong>27 descriptor columns whose std is exactly 0</strong>: all the depth-0 difference RACs (<code>D_*-*-0-all</code>, which are zero by definition, see §2.1), all identity difference RACs (<code>D_*-I-*</code>, since <code>1 − 1 = 0</code>), and <code>mc-I-0-all</code> (≡ 1 because of the averaging noted in §2.1). For these columns the formula becomes <code>(x − mean) / 1e-6</code>: any deviation of 10⁻⁶ turns into a z-score of 1. Two consequences:</p>
+<ul>
+<li><code>eps</code> is not decoration. Without it these columns would be <code>0/0 = NaN</code>.</li>
+<li>Any re-implementation must use <em>the same</em> formula. The original Rust engine replaced <code>std ≈ 0</code> by 1 and dropped <code>eps</code>, so on these 27 columns it fed Desc2MOF different numbers from Python. Chapter 7 shows the fix, and <code>egmof-rs/src/metadata.rs</code> now documents, line by line, which Python scaler each formula mirrors. (Python’s own scalers are not even symmetric: <code>desc2mof.dataset.Scaler.decode</code> multiplies by <code>std</code> <em>without</em> <code>eps</code>, while <code>prop2desc.utils.Scaler.decode</code> uses <code>std + eps</code>.)</li>
+</ul>
+<blockquote>
+<p>📖 <strong>Textbook link.</strong> Feature scaling and why it helps optimisation: Goodfellow, Bengio &amp; Courville, <em>Deep Learning</em> (MIT Press, 2016), Ch. 8 “Optimization for Training Deep Models”; James <em>et al.</em>, <em>An Introduction to Statistical Learning</em> (2nd ed., 2021), Ch. 6 and Ch. 12 on standardising predictors.</p>
+</blockquote>
+<h2 id="25-what-the-descriptor-cannot-see">2.5 What the descriptor cannot see</h2>
+<p>Different MOFs can share nearly the same 183-vector (a many-to-one map), which is why Desc2MOF returns several beams and MOF2Desc is used to pick the one that maps back closest (Chapter 5). RACs are also graph-based, so they are blind to 3-D conformational details that the pore descriptors only partly recover.</p>
+<h2 id="exercises">Exercises</h2>
+<ol type="1">
+<li>Extend the worked example with a hydrogen on the carbon (χ(H) = 2.20) and compute <code>P_3(S={Zn}, χ)</code> and <code>D_3</code>.</li>
+<li>Show that <code>P_d(S, I)</code> (identity property) counts the atoms at distance <code>d</code> from the scope. What is <code>mc-I-1-all</code> for an octahedral metal?</li>
+<li>Using <code>std_all.csv</code>, list the zero-std columns and check that each is either a <code>D_*-0</code>, a <code>D_*-I-*</code>, or <code>mc-I-0</code>.</li>
+<li><em>(Numerics)</em> A generated descriptor differs from the training mean by 3×10⁻⁶ in <code>D_mc-chi-0-all</code>. What z-score does Python feed to Desc2MOF? What did the old Rust code feed?</li>
+</ol>
+<details>
+<summary>
+Answers
+</summary>
+<ol type="1">
+<li><code>P_3 = 1.65 × 2.20 = 3.63</code>, <code>D_3 = 1.65 − 2.20 = −0.55</code>.</li>
+<li>With <code>p = 1</code>, <code>P_d</code> is the number of pairs at distance <code>d</code>; for one metal with six bonded atoms, <code>mc-I-1-all = 6</code>.</li>
+<li>Python: <code>3e-6 / 1e-6 = 3.0</code>. Old Rust: <code>3e-6 / 1 = 3e-6</code>.</li>
+</ol>
+</details>
+</main></body></html>

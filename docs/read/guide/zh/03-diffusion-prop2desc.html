@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>第 3 章 · Prop2Desc：从一个数扩散出一个描述符 · EGMOF</title><link rel="stylesheet" href="../../../reading.css"></head>
+<body><header><nav aria-label="导航"><a href="../../../index.html">EGMOF · 网站首页</a>
+<a href="../README.html">章节目录</a><a href="https://github.com/FelixJiashengFu/EGMOF/blob/main/docs/guide/zh/03-diffusion-prop2desc.md">Markdown 原文</a></nav></header>
+<main><h1 id="第-3-章--prop2desc从一个数扩散出一个描述符">第 3 章 · Prop2Desc：从一个数扩散出一个描述符</h1>
+<blockquote>
+<p>English: <a href="../en/03-diffusion-prop2desc.html">../en/03-diffusion-prop2desc.md</a> · 目录：<a href="../README.html">../README.md</a></p>
+</blockquote>
+<p><strong>目标</strong></p>
+<ol type="1">
+<li>推导 <code>src/egmof/prop2desc/</code> 实现的三个 DDPM 公式，并指出每个公式对应哪一行代码。</li>
+<li>理解目标性质是怎么进入网络的（它只是第二个输入通道）。</li>
+<li>理解 DDIM：只存在于 <code>egmof-rs</code> 的 50 步采样器，以及它为什么可以直接复用训练好的网络。</li>
+</ol>
+<p>Prop2Desc 回答的问题是：<em>“给我一些 H₂ 吸附量约 25 g/L 的 MOF 的 183 维描述符”</em>。它是一个一维<strong>去噪扩散概率模型</strong>（DDPM），输入是补齐后的描述符（183 → 184 个值），条件是缩放后的目标值。</p>
+<hr />
+<h2 id="31-前向过程故意把数据毁掉">3.1 前向过程：故意把数据毁掉</h2>
+<p>固定方差序列 <code>β_1 … β_T</code>（<code>T = 1000</code>，从 1e-4 线性增到 0.02，见 <code>scheduler.py</code>），每一步加一点噪声：</p>
+<pre><code>q(x_t | x_{t-1}) = N( sqrt(1-β_t) · x_{t-1},  β_t · I )</code></pre>
+<p>记 <code>α_t = 1 − β_t</code>、<code>ᾱ_t = Π_{s≤t} α_s</code>。高斯的复合仍是高斯，所以可以从数据一步跳到任意时刻：</p>
+<pre><code>q(x_t | x_0) = N( sqrt(ᾱ_t) · x_0,  (1 − ᾱ_t) · I )
+x_t = sqrt(ᾱ_t) · x_0 + sqrt(1 − ᾱ_t) · ε,   ε ~ N(0, I)          (1)</code></pre>
+<p><em>代码</em>：<code>BetaScheduler.q_sample</code> 就是 (1)。由于 <code>ᾱ_1000 ≈ 4·10⁻⁵</code>，<code>x_1000</code> 基本是纯噪声，所以采样从 <code>torch.randn</code> 开始。</p>
+<p><strong>下标约定</strong>：<code>_get_betas</code> 在最前面补了一个 <code>β_0 = 0</code>，缓冲区长度为 1001，<code>ᾱ_0 = 1</code>。第 <code>t</code> 步直接用下标 <code>t</code>，<code>t = 0</code> 表示“干净数据”。Rust 的 <code>BetaScheduler</code> 沿用这个约定，单元测试 <code>sigma_one_is_zero_and_matches_posterior_variance</code> 专门检查它。</p>
+<h2 id="32-反向过程与训练损失">3.2 反向过程与训练损失</h2>
+<p>如果知道 <code>x_0</code>，往回走一步的分布有闭式解（两个高斯的贝叶斯公式）：</p>
+<pre><code>q(x_{t-1} | x_t, x_0) = N( μ̃_t, β̃_t I ),
+β̃_t = β_t (1 − ᾱ_{t−1}) / (1 − ᾱ_t)                                   (2)</code></pre>
+<p>用 (1) 把 <code>x_0</code> 写成 <code>x_t</code> 和 <code>ε</code> 的函数代进去，得到</p>
+<pre><code>μ̃_t = ( x_t − (1−α_t)/sqrt(1−ᾱ_t) · ε ) / sqrt(α_t)                  (3)</code></pre>
+<p>我们不知道 <code>ε</code>，于是让网络 <code>ε_θ(x_t, t, c)</code> 去预测它。Ho 等（2020）证明，重新加权后的变分下界化简为普通回归：</p>
+<pre><code>L = E_{x_0, t, ε} || ε − ε_θ( sqrt(ᾱ_t) x_0 + sqrt(1−ᾱ_t) ε, t, c ) ||²     (4)</code></pre>
+<p><em>代码</em>：<code>Prop2Desc.diffusion_loss</code> 采样 <code>t ~ U{1..T}</code>（<code>uniform_sample_t</code>），用 (1) 加噪，返回 <code>F.mse_loss(pred_noise, noise)</code>，正是 (4)。</p>
+<h2 id="33-采样egmofgenerate-实际运行的部分">3.3 采样（<code>EGMOF.generate</code> 实际运行的部分）</h2>
+<p>从 <code>x_T ~ N(0, I)</code> 出发，对 <code>t = T … 1</code>：</p>
+<pre><code>x_{t−1} = ( x_t − (1−α_t)/sqrt(1−ᾱ_t) · ε_θ(x_t, t, c) ) / sqrt(α_t)  +  σ_t z,   σ_t² = β̃_t    (5)</code></pre>
+<p><em>代码</em>：Python 的 <code>Prop2Desc.sample</code>，Rust 的 <code>diffusion.rs</code> 中 <code>SamplerKind::Ddpm</code>。注意 <code>ᾱ_0 = 1</code> 使得 <code>σ_1 = 0</code>，最后一步不加噪声。每批要调用网络 1,000 次：在 <code>egmof-rs</code> README 基准表的 Python 一行里，它占 25.4 s 中的 12.3 s，约为一半，与 Desc2MOF 束搜索（12.7 s）相当。</p>
+<h2 id="34-条件注入性质就是第二个通道">3.4 条件注入：性质就是第二个通道</h2>
+<p><code>get_cond_batch</code> 把缩放后的目标值广播成 <code>[B, 1, 184]</code> 的张量，与 <code>x_t</code> 拼接，得到 <code>[B, 2, 184]</code> 送进 <code>Unet1D</code>。没有分类器引导，也没有无分类器引导。训练时网络看到的是每个训练 MOF 的真实性质；采样时填入你<em>想要</em>的值。Rust 引擎在 <code>fill_cond_input</code> 里构造同样的双通道张量。</p>
+<p>目标值用该性质的训练均值和标准差做 z 分数（H₂ 任务 <code>config/h2uptake/18463.yaml</code> 中 <code>target_mean = 15.87</code>、<code>target_std = 7.49</code> g/L）。要 25 g/L 就是要 <code>z ≈ 1.2</code>；要 80 g/L（<code>z ≈ 8.6</code>）就是让网络远远外推到它从没见过的区域，别指望奇迹。<code>egmof-rs</code> 默认的命中窗口是 ±<code>target_std</code>，也就是训练分布的 ±1σ。</p>
+<h2 id="35-一段话讲完一维-u-net">3.5 一段话讲完一维 U-Net</h2>
+<p><code>unet.py</code> 是图像扩散里 U-Net 的一维版本：下采样路径（ResNet 块 + 线性注意力，长度 184 → 92）、带完整注意力的瓶颈层、带跳连的上采样路径（回到 184），正弦时间步嵌入通过 FiLM（<code>x · (scale + 1) + shift</code>）注入每个 ResNet 块。主 README 第 4.1 节的逐层表格列出了所有张量形状。为什么补到 184？下采样卷积把长度减半，长度必须能被 <code>dim_mults[-1] = 2</code> 整除。</p>
+<h2 id="36-ddim50-步代替-1000-步仅-rust">3.6 DDIM：50 步代替 1,000 步（仅 Rust）</h2>
+<p>Song、Meng、Ermon（2021）注意到，训练损失 (4) 只约束了边缘分布 <code>q(x_t | x_0)</code>，并没有约束一步步的马尔可夫链。很多非马尔可夫过程共享同样的边缘分布，其中一个是<strong>确定性</strong>的。用网络对干净样本的估计</p>
+<pre><code>x̂_0 = ( x_t − sqrt(1−ᾱ_t) · ε_θ ) / sqrt(ᾱ_t)                             (6)
+x_{t&#39;} = sqrt(ᾱ_{t&#39;}) · x̂_0 + sqrt(1−ᾱ_{t&#39;}) · ε_θ        对任意 t&#39; &lt; t       (7)</code></pre>
+<p>就可以沿着一条短的子序列 <code>T = τ_1 &gt; τ_2 &gt; … &gt; τ_S = 1 → 0</code> 跳着走。<em>代码</em>：<code>diffusion.rs</code> 的 <code>ddim_update</code>；<code>ddim_timesteps(S)</code> 恰好返回 <code>S</code> 个均匀分布的时间步。单元测试 <code>ddim_with_oracle_noise_recovers_x0</code> 检查关键恒等式：如果 <code>ε_θ</code> 就是真实噪声，一步跳到 <code>t' = 0</code> 恰好还原 <code>x_0</code>。</p>
+<p>因为复用同一个 <code>ε_θ</code>，DDIM 不需要重新训练；代价是样本分布会有（通常很小的）变化。<code>egmof-rs</code> README 的基准表显示，UNet 调用次数少约 20 倍（51 次而不是 1,000 次；第 7 章修复之前 <code>--steps 50</code> 实际调用 51 次）时，随机森林预测的命中率相近（96.4% 对 100%），不过那张表测于对拍修复之前。请把 DDIM 结果理解为“同一个模型、换了采样器”，而不是论文的方法本身。</p>
+<blockquote>
+<p>📖 <strong>教材对应</strong> * Prince《Understanding Deep Learning》（MIT Press, 2023）<strong>第 18 章 “Diffusion models”</strong>：前向过程、重参数化 (1)、后验 (2)–(3)、ε 损失 (4)，并讨论了 DDIM 等更快的采样器。 * Bishop &amp; Bishop《Deep Learning: Foundations and Concepts》（Springer, 2024）<strong>第 20 章 “Diffusion Models”</strong>。 * Murphy《Probabilistic Machine Learning: Advanced Topics》（MIT Press, 2023）<strong>第 25 章 “Diffusion models”</strong>（也讲了基于 score 的视角）。 * (2) 用到的高斯条件分布：Bishop《Pattern Recognition and Machine Learning》（2006）<strong>§2.3</strong>；变分下界里的 KL 散度：Cover &amp; Thomas《Elements of Information Theory》<strong>第 2 章</strong>。 * 原始论文：Sohl-Dickstein 等 ICML 2015；Ho、Jain、Abbeel NeurIPS 2020（DDPM）；Song、Meng、Ermon ICLR 2021（DDIM）；Nichol &amp; Dhariwal ICML 2021（余弦调度，<code>scheduler.py</code> 也实现了）。</p>
+</blockquote>
+<h2 id="习题">习题</h2>
+<ol type="1">
+<li>证明若 <code>x_0</code> 方差为 1，则对每个 <code>t</code> 都有 <code>Var[x_t] = 1</code>。为什么这是扩散前要先对描述符做 z 分数的理由（第 2 章）？</li>
+<li>用 <code>BetaScheduler(1000)</code> 打印 <code>t = 1, 250, 500, 750, 1000</code> 时的 <code>sqrt(ᾱ_t)</code>。信噪比 <code>ᾱ_t / (1 − ᾱ_t)</code> 在哪个 <code>t</code> 等于 1？</li>
+<li>在 (5) 中令 <code>σ_t = 0</code>，结果和 1,000 步全走的 DDIM 一样吗？（把 (5) 与 <code>t' = t − 1</code> 时的 (6)–(7) 比较。）</li>
+<li><em>（读代码）</em> <code>Prop2Desc.sample</code> 在哪里去掉补齐的那一列？<code>egmof-rs</code> 又在哪里？</li>
+</ol>
+<details>
+<summary>
+提示
+</summary>
+<ol type="1">
+<li><code>ᾱ_t · 1 + (1 − ᾱ_t) = 1</code>。没缩放的描述符（例如 <code>cv</code> 约 10⁴）根本不会被单位方差的噪声“毁掉”。</li>
+<li><code>sqrt(ᾱ_t)</code> ≈ 1.000、0.724、0.280、0.058、0.006；信噪比在 <code>t ≈ 259</code> 处穿过 1。</li>
+<li>不一样。两者对 <code>x_t</code> 的系数都是 <code>1/sqrt(α_t)</code>，但 DDIM 一步中 <code>ε_θ</code> 的系数约为 σ = 0 DDPM 的一半（≈ <code>−β_t / (2·sqrt(α_t)·sqrt(1−ᾱ_t))</code> 对 <code>−β_t / (sqrt(α_t)·sqrt(1−ᾱ_t))</code>；在本仓库的调度下，<code>t ≥ 10</code> 时比值都在 0.50–0.52 之间；只有最后几步不同，<code>t = 1</code> 时两者给出同一步），所以在 <code>β_t</code> 的一阶就已经不同：σ = 0 的 DDPM 是去掉噪声的反向 SDE 漂移，DDIM 对应概率流 ODE，其中 score 项只有一半。</li>
+<li>Python：<code>decode(x_t[:, :, : self.dim])</code>；Rust：<code>sample_descriptors</code> 末尾的拷贝循环。</li>
+</ol>
+</details>
+</main></body></html>

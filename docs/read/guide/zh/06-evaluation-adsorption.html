@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>第 6 章 · 怎么评价生成结果：吸附、GCMC 与生成指标 · EGMOF</title><link rel="stylesheet" href="../../../reading.css"></head>
+<body><header><nav aria-label="导航"><a href="../../../index.html">EGMOF · 网站首页</a>
+<a href="../README.html">章节目录</a><a href="https://github.com/FelixJiashengFu/EGMOF/blob/main/docs/guide/zh/06-evaluation-adsorption.md">Markdown 原文</a></nav></header>
+<main><h1 id="第-6-章--怎么评价生成结果吸附gcmc-与生成指标">第 6 章 · 怎么评价生成结果：吸附、GCMC 与生成指标</h1>
+<blockquote>
+<p>English: <a href="../en/06-evaluation-adsorption.html">../en/06-evaluation-adsorption.md</a> · 目录：<a href="../README.html">../README.md</a></p>
+</blockquote>
+<p><strong>目标</strong></p>
+<ol type="1">
+<li>知道“77 K、5 bar 下的 H₂ 吸附量（g/L）”的物理含义，以及它是怎么算出来的（GCMC）。</li>
+<li>准确定义有效率、命中率、唯一性和新颖性，并识别每个指标的陷阱。</li>
+<li>把论文 Fig. 5（推土机距离对特征重要性）读成一句关于扩散模型学到了什么的陈述。</li>
+</ol>
+<p>论文结果在主 README 里逐图总结（中文版第 6 节 / 英文版第 7 节）。本章补充判断这些结果所需的背景。</p>
+<hr />
+<h2 id="61-一页讲完吸附">6.1 一页讲完吸附</h2>
+<p>靠近固体表面的气体分子会感受到吸引势（范德华色散力，极性气体还有静电作用）。平衡时，孔里的分子比同体积的体相气体更多，多出来的部分就是<strong>吸附</strong>。H₂ 的相互作用很弱（几 kJ mol⁻¹），只有在低温（77 K，液氮温度）和中等压力下才能吸附可观的量。对储罐来说要紧的是<em>体积</em>吸附量（每升晶体吸附几克 H₂），所以密度（第 2 章）负责在“每克”和“每升”之间换算。</p>
+<p>简单的等温线模型（Langmuir：单分子层、位点相互独立）能给出直觉：吸附量随压力上升，位点占满后饱和。空隙率和体积可及比表面积高的 MOF“位点”更多，这就是 <code>vf</code> 和 <code>sa</code> 主导 H₂ 特征重要性的原因（第 5 章）。</p>
+<blockquote>
+<p>📖 <strong>教材对应</strong>：Atkins &amp; de Paula《Physical Chemistry》（中译本《物理化学》）中讲固体表面过程的一章（吸附等温线；章号随版本不同）；Rouquerol 等《Adsorption by Powders and Porous Solids》（第 2 版, 2014）关于物理吸附的导论章节；Ruthven《Principles of Adsorption and Adsorption Processes》（Wiley, 1984）。中文读者也可参考天津大学物理化学教研室编《物理化学》（高等教育出版社）的“界面现象”一章。</p>
+</blockquote>
+<h2 id="62-gcmc标签是怎么来的">6.2 GCMC：标签是怎么来的</h2>
+<p>18,463 个 H₂ 标签来自<strong>巨正则蒙特卡洛</strong>（GCMC，RASPA 软件）。巨正则系综固定体积 <code>V</code>、温度 <code>T</code> 和化学势 <code>μ</code>（由气体压力经状态方程确定），被吸附的分子数可以涨落。模拟反复提议以下动作：</p>
+<ul>
+<li>平移或转动一个分子（按 Metropolis 规则接受）；</li>
+<li>在随机位置插入一个分子；</li>
+<li>随机删除一个分子；</li>
+</ul>
+<p>接受概率的设计保证各构型按巨正则权重 <code>∝ exp(β μ N − β U) / (Λ^{3N} N!) · V^N</code> 被访问。平均值 <code>⟨N⟩</code> 就是吸附量。论文也用 GCMC 验证生成的结构（例如 Fig. 2b 里目标 25 g/L，GCMC 算出 25.03 g/L）。</p>
+<blockquote>
+<p>📖 <strong>教材对应</strong>：Frenkel &amp; Smit《Understanding Molecular Simulation》（第 2 版, Academic Press, 2002；有中译本《分子模拟：从算法到应用》）<strong>第 3 章</strong>（蒙特卡洛、Metropolis）和<strong>第 5 章 “Monte Carlo Simulations in Various Ensembles”</strong>（§5.6 巨正则系综）。机器学习教材里的 Metropolis 采样：Bishop《PRML》<strong>第 11 章 “Sampling Methods”</strong>。</p>
+</blockquote>
+<h2 id="63-精确定义各个指标">6.3 精确定义各个指标</h2>
+<p>记 <code>G</code> 为针对目标 <code>y*</code> 生成的 MOF 集合，<code>σ</code> 为该性质在训练集上的标准差。</p>
+<div class="table-scroll"><table>
+<colgroup>
+<col style="width: 33%" />
+<col style="width: 33%" />
+<col style="width: 33%" />
+</colgroup>
+<thead>
+<tr>
+<th>指标</th>
+<th>定义</th>
+<th>陷阱</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>有效率</strong></td>
+<td><code>G</code> 中通过语法检查（<code>is_valid</code>）的比例；对搭好的 CIF 还要通过几何与化学检查（本仓库里是构建器的原子数、含金属和 4.5 Å 晶胞边长过滤；论文另外用了 MOFChecker 和 MOSAEC）</td>
+<td>语法有效 ≠ 能合成；一定要说明做了哪些检查</td>
+</tr>
+<tr>
+<td><strong>命中率（ε = 1σ）</strong></td>
+<td>有效 MOF 中满足 <code>\|y(m) − y*\| ≤ σ</code> 的比例</td>
+<td>用代理模型（随机森林、PMTransformer）算 <code>y(m)</code> 比 GCMC 便宜但噪声更大；σ = 7.49 g/L 时 H₂ 的命中窗口宽 15 g/L</td>
+</tr>
+<tr>
+<td><strong>唯一性</strong></td>
+<td>不同名字数 / 有效名字数</td>
+<td>同一个描述符的束搜索可能返回重复结果</td>
+</tr>
+<tr>
+<td><strong>新颖性</strong></td>
+<td>不在训练集中的比例；对构筑块而言，指不在 PORMAKE 库里的 SELFIES 配体</td>
+<td>新 ≠ 好；还要看合成可及性（论文报告 SCScore &lt; 4）</td>
+</tr>
+</tbody>
+</table></div>
+<p><code>egmof-rs generate</code> 每次运行会报告：语法有效的束数、满足“有效且 WMSE &lt; 阈值”的样本数、随机森林预测的命中率（默认窗口 ±<code>target_std</code>，可用 <code>--hit-window</code> 修改），以及通过的样本里有多少含新配体。</p>
+<h2 id="64-推土机距离与-fig-5">6.4 推土机距离与 Fig. 5</h2>
+<p>为了回答<em>目标变化时扩散模型到底移动了哪些描述符</em>，论文用<strong>推土机距离</strong>（Earth Mover’s Distance，即 Wasserstein-1 距离）比较每个描述符在训练数据和生成样本中的分布。一维时它有闭式解，就是两条累积分布函数之间的面积：</p>
+<pre><code>W1(P, Q) = ∫ | F_P(x) − F_Q(x) | dx</code></pre>
+<p>Fig. 5 把 EMD 和随机森林特征重要性画在一起。H₂ 任务里，<code>vf</code> 和 <code>sa</code> 的重要性和 EMD 都高（模型移动的正是要紧的量），而 <code>mc-chi-0-all</code> 几乎不动。换成带隙任务，主角就变成了金属中心 RAC。这是一个漂亮的合理性检查：它说明条件生成是<em>出于正确的原因</em>而起作用的。</p>
+<pre class="python"><code># 三行算一维 EMD（两组样本大小相同）：各自排序，再对差的绝对值取平均。
+import numpy as np
+def emd_1d(a, b): return np.mean(np.abs(np.sort(a) - np.sort(b)))</code></pre>
+<blockquote>
+<p>📖 <strong>教材对应</strong>：Peyré &amp; Cuturi《Computational Optimal Transport》（Now Publishers, 2019）介绍 Wasserstein 距离及其一维闭式解的章节。</p>
+</blockquote>
+<h2 id="习题">习题</h2>
+<ol type="1">
+<li><code>target_mean = 15.87</code>、<code>σ = 7.49</code> g/L 时，30 g/L 目标的命中窗口是多少？正态分布的训练集里已经有多大比例落在窗口内？</li>
+<li>为什么有效率<em>下降</em>时命中率反而可能<em>上升</em>？给出 EGMOF 里的一个具体机制。</li>
+<li>对两组大小都为 <code>n</code> 的样本，证明 <code>emd_1d</code> 这个捷径成立。（提示：一维样本排好序后，最优运输方案就是按顺序一一配对。）</li>
+</ol>
+<details>
+<summary>
+提示
+</summary>
+<ol type="1">
+<li>[22.51, 37.49] g/L；正态分布下 <code>P(z ∈ [0.89, 2.89]) ≈ 0.185</code>，也就是随便挑一个训练 MOF 都有约 19% 的概率命中。命中率必须超过这个基线才有意义。</li>
+<li>更严格的筛选（更低的 <code>wmse_target</code>）去掉更多样本，但留下的样本描述符更贴近要求，更可能命中。</li>
+</ol>
+</details>
+</main></body></html>

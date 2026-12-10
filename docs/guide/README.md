@@ -22,6 +22,15 @@ A chapter-by-chapter guide to EGMOF from three angles (chemistry, machine learni
 
 **外部资料 · External context: [相关工作与生态](../RELATED_WORK.md) · [Related work and ecosystem](../RELATED_WORK_en.md)**
 
+## 两个贯穿全流程的算例 · Two worked investigations
+
+| 问题 · Question | 中文 | English |
+| --- | --- | --- |
+| 目标储氢量如何影响采样、词元概率与最终排序？ | [从目标到选束](model-derivations.md) | [From target to selected beam](model-derivations_en.md) |
+| 如何从 CIF 读出配位、晶胞体积和每升吸附量？ | [晶体与吸附](structure-and-adsorption.md) | [Structure and adsorption](structure-and-adsorption_en.md) |
+
+[交互网站 · Interactive site](https://felixjiashengfu.github.io/EGMOF/) · [架构与完整文件树 · Architecture and file tree](../ARCHITECTURE.md)
+
 ## 怎么读 · How to read
 
 - **化学背景的读者**：1 → 2 → 6 精读，3–5 先看每章开头的“目标”和手算例子。

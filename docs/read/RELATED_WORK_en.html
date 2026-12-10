@@ -1,0 +1,706 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>EGMOF: Related Work and Ecosystem · EGMOF</title><link rel="stylesheet" href="../reading.css"></head>
+<body><header><nav aria-label="Navigation"><a href="../index.html">EGMOF · Site home</a>
+<a href="guide/README.html">Chapter index</a><a href="https://github.com/FelixJiashengFu/EGMOF/blob/main/docs/RELATED_WORK_en.md">Markdown source</a></nav></header>
+<main><h1 id="egmof-related-work-and-ecosystem">EGMOF: Related Work and Ecosystem</h1>
+<blockquote>
+<p>This document places EGMOF in the wider landscape of MOF generation and inverse design: related methods, metric definitions, datasets, evaluation tools, the software tool chain and the evaluation context. Every entry carries its source. Verified on 2026-12-06.</p>
+<p>The main README says <em>what</em> EGMOF is and how to use it, the <a href="guide/README.html">study guide</a> says <em>why</em>, and this document says <em>what it is compared with, where the data come from and how to read the numbers</em>. 中文: <a href="RELATED_WORK.html">RELATED_WORK.md</a></p>
+</blockquote>
+<h2 id="1-paper-data-and-versions">1. Paper, data and versions</h2>
+<div class="table-scroll"><table>
+<colgroup>
+<col style="width: 50%" />
+<col style="width: 50%" />
+</colgroup>
+<thead>
+<tr>
+<th>Item</th>
+<th>Content</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Published version</td>
+<td>Han, S., Kang, Y., Bae, T. <em>et al.</em> EGMOF: efficient generation of metal-organic frameworks using a hybrid diffusion-transformer architecture. <em>Nat. Commun.</em> (2026). <a href="https://doi.org/10.1038/s41467-026-79640-0">10.1038/s41467-026-79640-0</a>. Received 23 Jun 2026, accepted 23 Oct 2026, published 28 Nov 2026; open access, <a href="https://creativecommons.org/licenses/by-nc-nd/4.0/">CC BY-NC-ND 4.0</a></td>
+</tr>
+<tr>
+<td>Preprint</td>
+<td><a href="https://arxiv.org/abs/2511.03122">arXiv:2511.03122</a> (v1 5 Nov 2025, v2 10 Apr 2026, v3 19 Apr 2026), same licence</td>
+</tr>
+<tr>
+<td>Data and weights</td>
+<td><a href="https://zenodo.org/records/19362907">Zenodo 19362907</a>: training data and checkpoints for each module, plus the names and properties of the generated MOFs</td>
+</tr>
+<tr>
+<td>Upstream code</td>
+<td><a href="https://github.com/Yeonghun1675/EGMOF">Yeonghun1675/EGMOF</a> (MIT)</td>
+</tr>
+</tbody>
+</table></div>
+<p>The two abstracts differ slightly. arXiv v3 says “94% validity and 91% hit rate”; the published version says “94% structure validity and 90% hit rate” and drops the sentence about improving on existing methods by 39% and 29%. The body text (arXiv v3, page 10) says that EGMOF averaged 94% validity and 91% hit rate, “compared with the best previous models, 39% validity and 29% hit rate for the genetic algorithm”. That sentence is ambiguous: reading the curves in Figure 3, the genetic algorithm (GA) reaches roughly 63–71% validity and 51–84% hit rate, averaging about 67% and 70% over the five dataset sizes, so 94/67 ≈ +39% and 91/70 ≈ +29%. The 39% and 29% therefore look like relative improvements over the GA, not percentage points. This is my own arithmetic from the figure; the paper gives no formula.</p>
+<h2 id="2-related-work-generation-and-inverse-design-of-mofs">2. Related work: generation and inverse design of MOFs</h2>
+<div class="table-scroll"><table>
+<colgroup>
+<col style="width: 12%" />
+<col style="width: 12%" />
+<col style="width: 12%" />
+<col style="width: 12%" />
+<col style="width: 12%" />
+<col style="width: 12%" />
+<col style="width: 12%" />
+<col style="width: 12%" />
+</colgroup>
+<thead>
+<tr>
+<th>Method</th>
+<th>Generates</th>
+<th>Reference</th>
+<th>Approach</th>
+<th>Conditioning</th>
+<th>Training data</th>
+<th>Comparable metric (own definition)</th>
+<th>Code</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>MOFid / MOFkey</td>
+<td>String identifier (not a generator)</td>
+<td>Bucior <em>et al.</em> 2019, <em>Cryst. Growth Des.</em> 19, 6682, <a href="https://doi.org/10.1021/acs.cgd.9b01050">10.1021/acs.cgd.9b01050</a></td>
+<td>Splits a MOF into node SMILES, linker and topology</td>
+<td>—</td>
+<td>—</td>
+<td>—</td>
+<td><a href="https://github.com/snurr-group/mofid">snurr-group/mofid</a></td>
+</tr>
+<tr>
+<td>hMOF</td>
+<td>Enumerated library</td>
+<td>Wilmer <em>et al.</em> 2012, <em>Nat. Chem.</em> 4, 83, <a href="https://doi.org/10.1038/nchem.1192">10.1038/nchem.1192</a></td>
+<td>Building blocks enumerated on nets</td>
+<td>—</td>
+<td>137,953 (MOFX-DB)</td>
+<td>—</td>
+<td>—</td>
+</tr>
+<tr>
+<td>ToBaCCo</td>
+<td>Template enumeration</td>
+<td>Colón, Gómez-Gualdrón &amp; Snurr 2017, <em>Cryst. Growth Des.</em> 17, 5801, <a href="https://doi.org/10.1021/acs.cgd.7b00848">10.1021/acs.cgd.7b00848</a></td>
+<td>Topology templates plus automated building-block assembly</td>
+<td>Fixed topology</td>
+<td>13,512</td>
+<td>—</td>
+<td><a href="https://github.com/tobacco-mofs/tobacco_3.0">tobacco_3.0</a></td>
+</tr>
+<tr>
+<td>SmVAE</td>
+<td>Building-block strings</td>
+<td>Yao <em>et al.</em> 2021, <em>Nat. Mach. Intell.</em> 3, 76</td>
+<td>Supramolecular VAE over nodes, edges and nets</td>
+<td>Latent space plus a property predictor (CO₂)</td>
+<td>RFcode library (size unverified)</td>
+<td>61.5% chemically valid (compatibility check)</td>
+<td>—</td>
+</tr>
+<tr>
+<td>ChatMOF</td>
+<td>MOFid strings</td>
+<td>Kang &amp; Kim 2024, <em>Nat. Commun.</em> 15, 4705, <a href="https://doi.org/10.1038/s41467-024-48998-4">10.1038/s41467-024-48998-4</a></td>
+<td>LLM agent with a toolkit and an evaluator</td>
+<td>Natural language</td>
+<td>CoRE MOF, QMOF</td>
+<td>87.5% task accuracy (LLM-judged)</td>
+<td><a href="https://github.com/yeonghun1675/chatmof">yeonghun1675/chatmof</a></td>
+</tr>
+<tr>
+<td>MOFDiff</td>
+<td>Coarse-grained 3D graph</td>
+<td>Fu, Xie, Rosen, Jaakkola &amp; Smith, ICLR 2024, <a href="https://arxiv.org/abs/2310.10732">arXiv:2310.10732</a></td>
+<td>SE(3)-equivariant diffusion over building-block coordinates and identities</td>
+<td>Gradient optimisation in latent space (CO₂ working capacity)</td>
+<td>BW-DB ~325,000</td>
+<td>~30% novel and chemically valid (review figure)</td>
+<td><a href="https://github.com/microsoft/MOFDiff">microsoft/MOFDiff</a></td>
+</tr>
+<tr>
+<td>MOFFlow / MOFFlow-2</td>
+<td>Structure prediction / blocks plus 3D framework</td>
+<td>Kim <em>et al.</em>, NeurIPS 2024, <a href="https://arxiv.org/abs/2410.17270">arXiv:2410.17270</a>; NeurIPS 2025, <a href="https://arxiv.org/abs/2505.17914">arXiv:2505.17914</a></td>
+<td>Riemannian flow matching (rigid-body SE(3) and lattice); the second version adds autoregressive SMILES</td>
+<td>Given building blocks / unconditional</td>
+<td>—</td>
+<td>Match rate, RMSD (not validity)</td>
+<td><a href="https://github.com/nayoung10/MOFFlow">nayoung10/MOFFlow</a></td>
+</tr>
+<tr>
+<td>MOFFUSION</td>
+<td>All-atom (via SDF decoding)</td>
+<td>Park, Lee &amp; Kim, <em>Nat. Commun.</em> 16, 34 (2025), <a href="https://doi.org/10.1038/s41467-024-55390-9">10.1038/s41467-024-55390-9</a></td>
+<td>Voxel latent diffusion with a VQ-VAE and a 3D U-Net</td>
+<td>Classifier-free guidance: numeric, categorical, text</td>
+<td>“Thousands”</td>
+<td>81.7% structure validity (own definition)</td>
+<td><a href="https://github.com/parkjunkil/MOFFUSION">parkjunkil/MOFFUSION</a></td>
+</tr>
+<tr>
+<td>GHP-MOFassemble</td>
+<td>Linkers to MOFs</td>
+<td>Park <em>et al.</em> 2024, <em>Commun. Chem.</em>, <a href="https://doi.org/10.1038/s42004-023-01090-2">10.1038/s42004-023-01090-2</a></td>
+<td>Fine-tuned DiffLinker plus rule-based assembly</td>
+<td>Fragments from high-performing MOFs, screened for CO₂</td>
+<td>540 fragments → 12,305 linkers → ~120,000 MOFs</td>
+<td>No comparable validity</td>
+<td>—</td>
+</tr>
+<tr>
+<td>DiffLinker</td>
+<td>Linkers</td>
+<td>Igashov <em>et al.</em> 2024, <em>Nat. Mach. Intell.</em> 6, 417, <a href="https://doi.org/10.1038/s42256-024-00815-9">10.1038/s42256-024-00815-9</a></td>
+<td>E(3)-equivariant conditional diffusion</td>
+<td>Input fragment point clouds</td>
+<td>—</td>
+<td>—</td>
+<td><a href="https://github.com/igashov/DiffLinker">igashov/DiffLinker</a></td>
+</tr>
+<tr>
+<td>BBA MOF Diffusion</td>
+<td>All-atom building blocks plus net</td>
+<td>Duan, Nandy <em>et al.</em> 2025, <a href="https://arxiv.org/abs/2505.08531">arXiv:2505.08531</a></td>
+<td>Object-aware SE(3)-equivariant diffusion</td>
+<td>Topology conditioning built in</td>
+<td>CoRE MOF</td>
+<td>High geometric validity and novelty (no percentage in the abstract)</td>
+<td>—</td>
+</tr>
+<tr>
+<td>MOFGen</td>
+<td>Composition to structure</td>
+<td>Inizan <em>et al.</em> 2025, <a href="https://arxiv.org/abs/2504.14110">arXiv:2504.14110</a>; <em>Nat. Comput. Sci.</em> 2026, <a href="https://doi.org/10.1038/s43588-026-01058-x">10.1038/s43588-026-01058-x</a></td>
+<td>Multi-agent: an LLM proposes a composition, diffusion builds the structure, quantum chemistry filters</td>
+<td>Composition plus synthesizability rules</td>
+<td>All experimental MOFs and computational databases</td>
+<td>Five MOFs synthesised</td>
+<td><a href="https://github.com/tjaffrel/mofgen">tjaffrel/mofgen</a></td>
+</tr>
+<tr>
+<td>MOFA</td>
+<td>Linkers plus workflow</td>
+<td>Yan <em>et al.</em> 2025, <a href="https://arxiv.org/abs/2501.10651">arXiv:2501.10651</a></td>
+<td>MOFLinker, automated assembly, high-throughput screening and online retraining</td>
+<td>CO₂ adsorption reward</td>
+<td>hMOF (137,652)</td>
+<td>Top-decile CO₂ uptake</td>
+<td>—</td>
+</tr>
+<tr>
+<td>MOFGPT</td>
+<td>MOFid strings</td>
+<td>Badrinarayanan <em>et al.</em> 2025, <em>J. Chem. Inf. Model.</em> 65, 9049, <a href="https://doi.org/10.1021/acs.jcim.5c01625">10.1021/acs.jcim.5c01625</a></td>
+<td>GPT-style language model with reinforcement learning</td>
+<td>Property reward</td>
+<td>hMOF and CoRE derivatives</td>
+<td>Unverified</td>
+<td><a href="https://github.com/srivathsanb14/MOFGPT">srivathsanb14/MOFGPT</a></td>
+</tr>
+<tr>
+<td>Mofasa</td>
+<td>All-atom</td>
+<td>Šimkus <em>et al.</em> Dec 2025, <a href="https://arxiv.org/abs/2512.01756">arXiv:2512.01756</a></td>
+<td>All-atom latent diffusion (positions, atom types, lattice)</td>
+<td>Unconditional</td>
+<td>QMOF</td>
+<td>52.9% validity (QMOF, MOFChecker)</td>
+<td>—</td>
+</tr>
+<tr>
+<td>AtomMOF</td>
+<td>All-atom (with adsorbates)</td>
+<td>Kim <em>et al.</em> 2026, <a href="https://arxiv.org/abs/2602.07351">arXiv:2602.07351</a></td>
+<td>All-atom diffusion transformer</td>
+<td>Building-block graphs plus adsorbate</td>
+<td>BW-DB</td>
+<td>Match rate +35%, RMSD −32.6%</td>
+<td><a href="https://github.com/nayoung10/AtomMOF">nayoung10/AtomMOF</a></td>
+</tr>
+<tr>
+<td>PRO-MOF</td>
+<td>Coarse-grained plus 3D</td>
+<td>Liu, Fei &amp; Huang, ICLR 2026</td>
+<td>Hierarchical reinforcement learning: a high-level block policy and a low-level flow-matching policy</td>
+<td>CO₂ working capacity, pore diameter</td>
+<td>—</td>
+<td>Success rate against diffusion and GA baselines</td>
+<td>—</td>
+</tr>
+<tr>
+<td>LEGO-MOF</td>
+<td>Linker latent space plus framework</td>
+<td><a href="https://arxiv.org/abs/2604.13520">arXiv:2604.13520</a></td>
+<td>SE(3)-equivariant LinkerVAE with latent diffusion and rigid-body assembly</td>
+<td>Target-driven latent manipulation</td>
+<td>—</td>
+<td>Linker-validity metrics</td>
+<td>—</td>
+</tr>
+<tr>
+<td>LEMO Agent</td>
+<td>MOFid strings</td>
+<td>Hu <em>et al.</em> Jul 2026, <a href="https://arxiv.org/abs/2607.10559">arXiv:2607.10559</a></td>
+<td>LLM agent: generate, validate, evaluate, remember</td>
+<td>CH₄/N₂ and CO₂/N₂ separation</td>
+<td>CoRE, QMOF</td>
+<td>Enrichment of high-performing candidates</td>
+<td>—</td>
+</tr>
+<tr>
+<td>GLASS</td>
+<td>All-atom</td>
+<td><a href="https://arxiv.org/abs/2609.37158">arXiv:2609.37158</a></td>
+<td>Permutation-invariant global latent with slot decoding and flow matching</td>
+<td>Unconditional</td>
+<td>QMOF150</td>
+<td>Approaches the raw structural validity of the training data</td>
+<td>—</td>
+</tr>
+<tr>
+<td>AnchorPose</td>
+<td>Meso-grained poses</td>
+<td><a href="https://arxiv.org/abs/2610.05843">arXiv:2610.05843</a></td>
+<td>Bayesian flow networks</td>
+<td>Structure-prediction conditioning</td>
+<td>AtomMOF benchmark (199,406 training)</td>
+<td>Match rate</td>
+<td>—</td>
+</tr>
+<tr>
+<td>CoFi-MOF</td>
+<td>SDF latent plus framework</td>
+<td><a href="https://arxiv.org/abs/2611.35743">arXiv:2611.35743</a></td>
+<td>Pore-diameter-conditioned periodic U-DiT with topology-aware realisation and linker editing</td>
+<td>Pore diameter</td>
+<td>Mixed corpus</td>
+<td>Unverified</td>
+<td>—</td>
+</tr>
+<tr>
+<td>MOFreinforce</td>
+<td>SELFIES linkers plus topology</td>
+<td>Kang group, 2023</td>
+<td>Reinforcement learning with PORMAKE assembly</td>
+<td>CO₂ heat of adsorption, selectivity</td>
+<td>~650,000 PORMAKE MOFs</td>
+<td>Success rate from a predictor</td>
+<td><a href="https://github.com/hspark1212/MOFreinforce">hspark1212/MOFreinforce</a></td>
+</tr>
+<tr>
+<td>SymmCD (not MOF-specific)</td>
+<td>Inorganic crystals</td>
+<td>Levy <em>et al.</em>, ICLR 2025, <a href="https://arxiv.org/abs/2502.03638">arXiv:2502.03638</a></td>
+<td>Symmetry-preserving crystal diffusion</td>
+<td>Unconditional</td>
+<td>MP-20</td>
+<td>Crystal validity</td>
+<td><a href="https://github.com/sibasmarak/SymmCD">sibasmarak/SymmCD</a></td>
+</tr>
+<tr>
+<td>MatInvent (not MOF-specific)</td>
+<td>Inorganic crystals</td>
+<td>Chen, Guo, Fako &amp; Schwaller 2026, <em>Nat. Mach. Intell.</em> 8, 1812, <a href="https://doi.org/10.1038/s42256-026-01334-5">10.1038/s42256-026-01334-5</a></td>
+<td>Reinforcement-learning fine-tuning of a diffusion model</td>
+<td>Property reward</td>
+<td>—</td>
+<td>43 vs 11 band-gap candidates (MatterGen)</td>
+<td>Zenodo checkpoints</td>
+</tr>
+</tbody>
+</table></div>
+<p>Three things are worth remembering from this table.</p>
+<p>First, there are roughly three routes: strings or building-block sequences (SmVAE, ChatMOF, MOFGPT, MOFreinforce, LEMO Agent, and EGMOF); coarse-grained or voxel 3D generation (MOFDiff, MOFFUSION, PRO-MOF, MOFFlow-2); and all-atom generation (BBA, Mofasa, AtomMOF, GLASS, CoFi-MOF, with DiffLinker at the linker level). EGMOF belongs to the first route, but hands the property-to-descriptor step to a separate diffusion model, so only <code>Prop2Desc</code> is retrained for a new property.</p>
+<p>Second, EGMOF’s comparison set is narrow. The paper compares only against MOFDiff, MOFFUSION and a MOFNET-based genetic algorithm; BBA, Mofasa, PRO-MOF, MOFGen, MOFGPT, LEGO-MOF and LEMO Agent are not in it. Any “state-of-the-art” reading should be scoped to those three baselines.</p>
+<p>Third, experimental synthesis is a separate axis. Both BBA and MOFGen report synthesising new MOFs; EGMOF does not. MOFFUSION is the closest precedent for property-conditioned generation (numeric, categorical and text conditioning, 81.7% validity); what sets EGMOF apart is small-data operation (1,000 samples) and breadth across 29 property tasks, not absolute validity.</p>
+<h2 id="3-how-the-metrics-are-defined">3. How the metrics are defined</h2>
+<div class="table-scroll"><table>
+<colgroup>
+<col style="width: 33%" />
+<col style="width: 33%" />
+<col style="width: 33%" />
+</colgroup>
+<thead>
+<tr>
+<th>Metric</th>
+<th>Source</th>
+<th>Definition</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>EGMOF structure validity</td>
+<td>Paper body</td>
+<td>Fraction of structures that PORMAKE can assemble and that complete geometry optimisation</td>
+</tr>
+<tr>
+<td>EGMOF hit rate (ε = 1σ)</td>
+<td>Paper body</td>
+<td>Fraction of generated structures whose predicted property falls within ±1σ of the target, with σ taken from the training set</td>
+</tr>
+<tr>
+<td>MOFDiff validity</td>
+<td><a href="https://arxiv.org/abs/2310.10732">arXiv:2310.10732</a></td>
+<td>Matched connection points, force-field relaxation convergence and MOFChecker validity all satisfied; also Match and VNU</td>
+</tr>
+<tr>
+<td>Novelty / uniqueness</td>
+<td><a href="https://doi.org/10.1021/acs.cgd.9b01050">10.1021/acs.cgd.9b01050</a></td>
+<td>Novel if the MOFid is absent from the training set; unique after MOFid de-duplication</td>
+</tr>
+<tr>
+<td>MOFFUSION 81.7%</td>
+<td><a href="https://doi.org/10.1038/s41467-024-55390-9">10.1038/s41467-024-55390-9</a></td>
+<td>That paper’s own “structure validity”</td>
+</tr>
+<tr>
+<td>ChatMOF 87.5%</td>
+<td><a href="https://doi.org/10.1038/s41467-024-48998-4">10.1038/s41467-024-48998-4</a></td>
+<td>LLM-judged task accuracy</td>
+</tr>
+<tr>
+<td>SmVAE 61.5%</td>
+<td><em>Nat. Mach. Intell.</em> 3, 76 (2021)</td>
+<td>Building-block compatibility check</td>
+</tr>
+<tr>
+<td>Mofasa 52.9%</td>
+<td><a href="https://arxiv.org/abs/2512.01756">arXiv:2512.01756</a></td>
+<td>MOFChecker verdict</td>
+</tr>
+</tbody>
+</table></div>
+<p>These numbers cannot be ranked in a single table. EGMOF’s validity only requires assembly and optimisation, without the chemical checks of MOFChecker or MOSAEC; the paper reports chemical and structural validity separately with those two tools.</p>
+<h2 id="4-datasets">4. Datasets</h2>
+<div class="table-scroll"><table>
+<colgroup>
+<col style="width: 20%" />
+<col style="width: 20%" />
+<col style="width: 20%" />
+<col style="width: 20%" />
+<col style="width: 20%" />
+</colgroup>
+<thead>
+<tr>
+<th>Dataset</th>
+<th>Contents</th>
+<th>Size</th>
+<th>Licence</th>
+<th>Entry point</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>CoRE MOF 2019</td>
+<td>Experimental CIFs (solvent-processed, ASR/FSR)</td>
+<td>Current v2.0.1: CR 10,367, NCR 8,714; the v1 ASR count of 10,143 is the number EGMOF cites</td>
+<td>CC BY 4.0 (CSD-derived CIFs remain under CSD terms)</td>
+<td><a href="https://zenodo.org/records/14184621">Zenodo 14184621</a>; <a href="https://doi.org/10.1021/acs.jced.9b00835">10.1021/acs.jced.9b00835</a></td>
+</tr>
+<tr>
+<td>CoRE MOF 2024</td>
+<td>Experimental CIFs (SI, CSD-modified, CSD-unmodified)</td>
+<td>Full database 40,837; SI subset 8,300</td>
+<td>CC BY 4.0; CSD subsets need a CCDC account or licence</td>
+<td><a href="https://zenodo.org/records/15055758">Zenodo 15055758</a>; <a href="https://doi.org/10.1016/j.matt.2025.102140">10.1016/j.matt.2025.102140</a></td>
+</tr>
+<tr>
+<td>CoRE MOF 2025</td>
+<td>Experimental CIFs (including reports from Jan 2024 to Feb 2025)</td>
+<td>Full database 43,439; SI subset 9,256</td>
+<td>CC BY 4.0</td>
+<td><a href="https://zenodo.org/records/15621349">Zenodo 15621349</a></td>
+</tr>
+<tr>
+<td>QMOF</td>
+<td>DFT-relaxed MOFs and coordination polymers</td>
+<td>v1 14,204; now “20,000+”; EGMOF uses 20,373</td>
+<td>CC BY 4.0</td>
+<td><a href="https://figshare.com/articles/dataset/QMOF_Database/13147324">Figshare</a>; <a href="https://doi.org/10.1016/j.matt.2021.02.015">10.1016/j.matt.2021.02.015</a></td>
+</tr>
+<tr>
+<td>hMOF</td>
+<td>Hypothetical MOFs</td>
+<td>137,953 (MOFX-DB); EGMOF states 137,652</td>
+<td>Bulk-reuse licence unverified</td>
+<td><a href="https://mof.tech.northwestern.edu/databases">MOFX-DB</a>; <a href="https://doi.org/10.1038/nchem.1192">10.1038/nchem.1192</a></td>
+</tr>
+<tr>
+<td>ToBaCCo</td>
+<td>Template-generated hypothetical MOFs</td>
+<td>13,512 (original paper); 13,511 (MOFX-DB)</td>
+<td>Unverified</td>
+<td><a href="https://github.com/tobacco-mofs/tobacco_3.0">tobacco_3.0</a>; <a href="https://doi.org/10.1021/acs.cgd.7b00848">10.1021/acs.cgd.7b00848</a></td>
+</tr>
+<tr>
+<td>L2M3 text-mined set</td>
+<td>Experimental synthesis conditions and properties mined from more than 40,000 papers</td>
+<td>39,476 papers; 32 properties, 21 synthesis-condition categories</td>
+<td>Code MIT; data terms unverified</td>
+<td><a href="https://github.com/Yeonghun1675/L2M3">Yeonghun1675/L2M3</a>; <a href="https://doi.org/10.1021/jacs.4c11085">10.1021/jacs.4c11085</a></td>
+</tr>
+<tr>
+<td>MOFSimplify</td>
+<td>Literature-mined stability labels</td>
+<td>2,179 solvent-removal and 3,132 thermal-stability entries</td>
+<td>Data terms unverified</td>
+<td><a href="https://zenodo.org/records/5737968">Zenodo 5737968</a>; <a href="https://doi.org/10.1038/s41597-022-01181-0">10.1038/s41597-022-01181-0</a></td>
+</tr>
+<tr>
+<td>MOFX-DB / mofdb</td>
+<td>Computed adsorption isotherms and textural properties</td>
+<td>More than 160,000 MOFs, 286 zeolites, 7 adsorbates, over 3 million adsorption points</td>
+<td>Code MIT</td>
+<td><a href="https://mof.tech.northwestern.edu">mof.tech.northwestern.edu</a>; <a href="https://doi.org/10.1021/acs.jced.2c00583">10.1021/acs.jced.2c00583</a></td>
+</tr>
+<tr>
+<td>PORMAKE library</td>
+<td>Topology and building-block library; EGMOF uses it to generate about 500,000 hypothetical MOFs for pretraining <code>Desc2MOF</code></td>
+<td>—</td>
+<td>MIT</td>
+<td><a href="https://github.com/Sangwon91/PORMAKE">Sangwon91/PORMAKE</a>; <a href="https://doi.org/10.1021/acsami.1c02471">10.1021/acsami.1c02471</a></td>
+</tr>
+</tbody>
+</table></div>
+<p>EGMOF’s 29 property datasets come from five sources: PORMAKE, 2 (H₂ uptake at 77 K and 1 bar, H₂ diffusivity); hMOF, 16 (CO₂ at 298 K and 0.5–2.5 bar; H₂ at 77 K and 2–100 bar; Kr and Xe at 273 K and 1–10 bar; CH₄ at 298 K and 0.5–35 bar; N₂ at 298 K and 0.9 bar); CoRE MOF, 6 (Ar, N₂ and O₂ uptake, dilute N₂ and O₂ diffusivity, CO₂ Henry coefficient); QMOF, 3 (band gap, conduction band minimum, valence band maximum); text-mined, 2 (experimental density, thermal stability). The same dataset has different sizes in different sources (the table lists them side by side), so a citation should name the release.</p>
+<h2 id="5-evaluation-tools-and-benchmarks">5. Evaluation tools and benchmarks</h2>
+<div class="table-scroll"><table>
+<colgroup>
+<col style="width: 33%" />
+<col style="width: 33%" />
+<col style="width: 33%" />
+</colgroup>
+<thead>
+<tr>
+<th>Tool / benchmark</th>
+<th>What it does</th>
+<th>Source</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>MOFChecker</td>
+<td>Duplicate detection, geometric and charge error checking, structure healing</td>
+<td><em>Digital Discovery</em> 2025, <a href="https://doi.org/10.1039/D5DD00109A">10.1039/D5DD00109A</a></td>
+</tr>
+<tr>
+<td>MOSAEC</td>
+<td>Metal-oxidation-state-based error checker; 96% flag accuracy on 14,796 CoRE structures</td>
+<td><em>J. Am. Chem. Soc.</em> 2025, <a href="https://doi.org/10.1021/jacs.5c04914">10.1021/jacs.5c04914</a></td>
+</tr>
+<tr>
+<td>MOFClassifier</td>
+<td>Separates computation-ready structures from the rest</td>
+<td><em>J. Am. Chem. Soc.</em> 2025</td>
+</tr>
+<tr>
+<td>Chen &amp; Manz</td>
+<td>Geometry and coordination checks behind the CR and NCR split in CoRE MOF</td>
+<td><em>RSC Adv.</em> 2020, <a href="https://doi.org/10.1039/D0RA02498H">10.1039/D0RA02498H</a></td>
+</tr>
+<tr>
+<td>SCScore</td>
+<td>Learned synthetic complexity; EGMOF requires SCScore &lt; 4 for new building blocks</td>
+<td><em>J. Chem. Inf. Model.</em> 2018, <a href="https://doi.org/10.1021/acs.jcim.7b00622">10.1021/acs.jcim.7b00622</a></td>
+</tr>
+<tr>
+<td>LeMat-GenBench</td>
+<td>Unified evaluation of crystal generative models (stability, uniqueness, novelty, validity, diversity, distributional alignment, synthesizability, efficiency)</td>
+<td><em>npj Comput. Mater.</em> 2026, <a href="https://doi.org/10.1038/s41524-026-02342-0">10.1038/s41524-026-02342-0</a>; <a href="https://github.com/LeMaterial/lemat-genbench">GitHub</a></td>
+</tr>
+<tr>
+<td>MatBench-Discovery</td>
+<td>Thermodynamic-stability F1 and discovery acceleration factor</td>
+<td><em>Nat. Mach. Intell.</em> 2025, <a href="https://doi.org/10.1038/s42256-025-01055-1">10.1038/s42256-025-01055-1</a></td>
+</tr>
+</tbody>
+</table></div>
+<p>The last two are inorganic-crystal benchmarks, not MOF-specific benchmarks for conditional generation. MOF generation papers currently define their own metrics, and each of EGMOF’s 29 tasks sets its own target points (μ and μ ± σ).</p>
+<h2 id="6-tool-chain">6. Tool chain</h2>
+<div class="table-scroll"><table>
+<colgroup>
+<col style="width: 20%" />
+<col style="width: 20%" />
+<col style="width: 20%" />
+<col style="width: 20%" />
+<col style="width: 20%" />
+</colgroup>
+<thead>
+<tr>
+<th>Tool</th>
+<th>Role in EGMOF</th>
+<th>Version (2026-12)</th>
+<th>Licence</th>
+<th>Entry point</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>pymatgen</td>
+<td>CIF and structure objects</td>
+<td>2026.10.24</td>
+<td>MIT</td>
+<td><a href="https://pymatgen.org/">pymatgen.org</a></td>
+</tr>
+<tr>
+<td>ASE</td>
+<td>Atomic simulation environment and file I/O</td>
+<td>3.30.0</td>
+<td>LGPL-2.1</td>
+<td><a href="https://ase-lib.org/">ase-lib.org</a></td>
+</tr>
+<tr>
+<td>Zeo++</td>
+<td>Pore diameter, accessible surface area, void fraction; the repository calls the external <code>zeo</code> binary and parses its output</td>
+<td>0.3 (2017)</td>
+<td>BSD-style</td>
+<td><a href="http://www.zeoplusplus.org/">zeoplusplus.org</a></td>
+</tr>
+<tr>
+<td>pyzeo</td>
+<td>Python bindings for Zeo++ (not a direct dependency of the repository)</td>
+<td>0.2.0</td>
+<td>Apache-2.0</td>
+<td><a href="https://github.com/FAIRmat-NFDI/pyzeo">FAIRmat-NFDI/pyzeo</a></td>
+</tr>
+<tr>
+<td>molSimplify</td>
+<td>RAC descriptors and metal-oxo detection</td>
+<td>2.0.0</td>
+<td>GPL-3.0</td>
+<td><a href="https://github.com/hjkgrp/molSimplify">hjkgrp/molSimplify</a></td>
+</tr>
+<tr>
+<td>RDKit</td>
+<td>SELFIES and SMILES parsing, 3D conformers</td>
+<td>2026.9.3</td>
+<td>BSD-3-Clause</td>
+<td><a href="https://www.rdkit.org/">rdkit.org</a></td>
+</tr>
+<tr>
+<td>selfies</td>
+<td>SELFIES strings</td>
+<td>2.2.0</td>
+<td>Apache-2.0</td>
+<td><a href="https://github.com/aspuru-guzik-group/selfies">aspuru-guzik-group/selfies</a></td>
+</tr>
+<tr>
+<td>PORMAKE</td>
+<td>Topology plus building blocks to CIF</td>
+<td>0.2.3</td>
+<td>MIT</td>
+<td><a href="https://github.com/Sangwon91/PORMAKE">Sangwon91/PORMAKE</a></td>
+</tr>
+<tr>
+<td>xTB</td>
+<td>Semi-empirical optimisation of new building blocks; <code>make_bbs.py</code> downloads it on demand</td>
+<td>6.7.1</td>
+<td>Unverified</td>
+<td><a href="https://github.com/grimme-lab/xtb">grimme-lab/xtb</a></td>
+</tr>
+<tr>
+<td>PyTorch</td>
+<td>Diffusion model and transformer</td>
+<td>2.15.0</td>
+<td>BSD-3-Clause</td>
+<td><a href="https://pytorch.org/">pytorch.org</a></td>
+</tr>
+<tr>
+<td>Lightning</td>
+<td>Training loop</td>
+<td>2.6.6</td>
+<td>Apache-2.0</td>
+<td><a href="https://lightning.ai/">lightning.ai</a></td>
+</tr>
+<tr>
+<td>Transformers</td>
+<td>Transformer components</td>
+<td>5.26.0</td>
+<td>Apache-2.0</td>
+<td><a href="https://huggingface.co/docs/transformers/index">huggingface.co</a></td>
+</tr>
+<tr>
+<td>scikit-learn</td>
+<td>Random-forest property prediction and metrics</td>
+<td>1.9.1</td>
+<td>BSD-3-Clause</td>
+<td><a href="https://scikit-learn.org/">scikit-learn.org</a></td>
+</tr>
+<tr>
+<td>skl2onnx</td>
+<td>Random forest to ONNX</td>
+<td>1.20.0</td>
+<td>Apache-2.0</td>
+<td><a href="https://onnx.ai/sklearn-onnx/">onnx.ai/sklearn-onnx</a></td>
+</tr>
+<tr>
+<td>ONNX Runtime / ort</td>
+<td>Inference runtime of <code>egmof-rs</code> (Rust <code>ort</code> 2.0.0-rc.10, DirectML on Windows)</td>
+<td>1.32.0</td>
+<td>MIT</td>
+<td><a href="https://onnxruntime.ai/">onnxruntime.ai</a></td>
+</tr>
+<tr>
+<td>RASPA2 / RASPA3</td>
+<td>GCMC simulations in the paper; the repository itself contains no GCMC module</td>
+<td>2.0.47 / 3.1.0</td>
+<td>MIT</td>
+<td><a href="https://github.com/iRASPA">iRASPA</a></td>
+</tr>
+</tbody>
+</table></div>
+<p>Version numbers were read from each project’s release page or PyPI (checked 2026-12).</p>
+<p>There is no RASPA or GCMC code in the repository: adsorption properties are evaluated in-repo by a random-forest surrogate, and RASPA is the ground-truth engine used in the paper and for external validation. A few licences deserve attention: molSimplify is GPL-3.0, mofid is GPL-2.0, OpenBabel is GPL-2.0 and ASE is LGPL-2.1; CCDC’s CSD data (especially CSD-Materials) requires a paid subscription, and ToposPro is commercial. The repository is MIT-licensed, and calling these tools does not change the licence of the repository’s own code, but distributing a binary that bundles them carries copyleft obligations. For topology analysis the options include RCSR (about 3,100 named periodic nets), CrystalNets.jl (1.2.0, MIT), Systre (shipped with Gavrog, not updated since 2019) and TopCryst (a free web service).</p>
+<h2 id="7-evaluation-context-hydrogen-storage-targets-capacity-definitions-and-simulation">7. Evaluation context: hydrogen storage targets, capacity definitions and simulation</h2>
+<p>The US Department of Energy (DOE) targets for onboard hydrogen storage in light-duty vehicles are stated for the complete system and as usable capacity:</p>
+<div class="table-scroll"><table>
+<thead>
+<tr>
+<th>Target year</th>
+<th>Gravimetric (wt% H₂)</th>
+<th>Volumetric (g H₂/L)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>2020</td>
+<td>4.5 (1.5 kWh/kg)</td>
+<td>30 (1.0 kWh/L)</td>
+</tr>
+<tr>
+<td>2025</td>
+<td>5.5 (1.8 kWh/kg)</td>
+<td>40 (1.3 kWh/L)</td>
+</tr>
+<tr>
+<td>Ultimate (around 2050)</td>
+<td>6.5 (2.2 kWh/kg)</td>
+<td>50 (1.7 kWh/L)</td>
+</tr>
+</tbody>
+</table></div>
+<p>Source: <a href="https://www.energy.gov/cmei/fuels/doe-technical-targets-onboard-hydrogen-storage-light-duty-vehicles">DOE Technical Targets for Onboard Hydrogen Storage for Light-Duty Vehicles</a> (page last updated 26 Dec 2019).</p>
+<p>These values include the tank, valves, piping, insulation and all balance-of-plant components, and must be met at the end of service life. The 2017 revision lowered the ultimate target from 7.5 wt% and 70 g/L, and the older table is still circulating. EGMOF’s volumetric uptake at 77 K and 5 bar (g/L) is a material-level quantity and cannot be compared directly with the table; the paper itself notes that the condition corresponds to the 5–100 bar working-capacity window for onboard storage.</p>
+<p>The capacity definitions should be kept apart: excess (Gibbs surface excess, what instruments measure directly), absolute (excess plus the gas in the adsorption-phase volume), total (all gas in the pore volume), and usable or working (what can be delivered between the charged and discharged states; for adsorbents commonly 100 bar charged to 5 bar discharged). The DOE targets refer to system-level usable capacity. Source: Roy &amp; Kondo, <em>Sci. Technol. Adv. Mater.</em> 27(1), 2722037 (2026), <a href="https://pmc.ncbi.nlm.nih.gov/articles/PMC13757822/">PMC13757822</a>.</p>
+<p>GCMC is the standard route to adsorption simulations in MOFs, and RASPA is the de facto code. Framework Lennard-Jones parameters usually come from UFF or DREIDING, with a pseudo-Feynman-Hibbs correction for H₂. Known limitations: partial-charge assignment is the dominant source of uncertainty, open metal sites are poorly described, and framework flexibility is usually neglected. Sources: Rahbari <em>et al.</em>, <em>Chem. Rev.</em> 125, 11878 (2025), <a href="https://pmc.ncbi.nlm.nih.gov/articles/PMC12746421/">PMC12746421</a>; <em>Energy Environ. Sci.</em> 2023, <a href="https://pubs.rsc.org/en/content/articlehtml/2023/ee/d3ee00858d">d3ee00858d</a>.</p>
+<p>Other application metrics commonly targeted by MOF inverse-design papers: CO₂ working capacity (flue gas CO₂/N₂ = 0.15/0.85 at 298 K and 1 bar; a common threshold is &gt;2 mmol/g with CO₂/N₂ selectivity &gt;50, benchmarked against zeolite 13X), atmospheric water harvesting (MOF-801) and CH₄ storage (charged at 35 or 65 bar, discharged at 5 bar). For synthesizability, MOFSimplify returns a 0–1 stability score and EGMOF requires SCScore &lt; 4 for new building blocks; reviews note that there is still no agreed definition of “synthesisable” (<a href="https://doi.org/10.1038/s41467-025-59952-3">10.1038/s41467-025-59952-3</a>).</p>
+<h2 id="8-further-reading">8. Further reading</h2>
+<ul>
+<li>Duan, C. <em>et al.</em> The rise of generative AI for metal-organic framework design and synthesis. <em>Matter</em> 9(5), 102748 (2026). <a href="https://doi.org/10.1016/j.matt.2026.102748">10.1016/j.matt.2026.102748</a>; <a href="https://arxiv.org/abs/2508.13197">arXiv:2508.13197</a></li>
+<li>Machine learning to design metal–organic frameworks: progress and challenges from a data efficiency perspective. <em>Mater. Horiz.</em> 13, 1694–1715 (2026). <a href="https://doi.org/10.1039/D5MH01467K">10.1039/D5MH01467K</a></li>
+<li>Xie <em>et al.</em> <em>Digital Discovery</em> (2025). <a href="https://doi.org/10.1039/D5DD00221D">10.1039/D5DD00221D</a> (training-set sizes and metrics per method)</li>
+<li>Cleeton, C. &amp; Sarkisov, L. <em>Nat. Commun.</em> 16, 4806 (2025). <a href="https://doi.org/10.1038/s41467-025-59952-3">10.1038/s41467-025-59952-3</a> (limits of validity and uniqueness metrics, and the synthesizability question)</li>
+<li>Moosavi, S. M. <em>et al.</em> <em>Nat. Commun.</em> 11, 4068 (2020). <a href="https://doi.org/10.1038/s41467-020-17701-0">10.1038/s41467-020-17701-0</a> (RACs and MOF descriptors)</li>
+<li>Roy &amp; Kondo, Counting hydrogen in porous adsorbents. <em>Sci. Technol. Adv. Mater.</em> 27(1), 2722037 (2026). <a href="https://pmc.ncbi.nlm.nih.gov/articles/PMC13757822/">PMC13757822</a></li>
+<li>Rahbari <em>et al.</em>, Molecular Simulation of Hydrogen Systems. <em>Chem. Rev.</em> 125, 11878 (2025). <a href="https://pmc.ncbi.nlm.nih.gov/articles/PMC12746421/">PMC12746421</a></li>
+</ul>
+</main></body></html>

@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>第 1 章 · MOF：带语法的乐高 · EGMOF</title><link rel="stylesheet" href="../../../reading.css"></head>
+<body><header><nav aria-label="导航"><a href="../../../index.html">EGMOF · 网站首页</a>
+<a href="../README.html">章节目录</a><a href="https://github.com/FelixJiashengFu/EGMOF/blob/main/docs/guide/zh/01-mof-chemistry.md">Markdown 原文</a></nav></header>
+<main><h1 id="第-1-章--mof带语法的乐高">第 1 章 · MOF：带语法的乐高</h1>
+<blockquote>
+<p>English: <a href="../en/01-mof-chemistry.html">../en/01-mof-chemistry.md</a> · 目录：<a href="../README.html">../README.md</a></p>
+</blockquote>
+<p><strong>读完本章你能做到</strong></p>
+<ol type="1">
+<li>看懂 EGMOF 输出的名字，比如 <code>pcu+N123+E10</code>，说出它描述的是什么晶体。</li>
+<li>解释为什么 EGMOF 能把一个三维晶体当成一句<em>短句子</em>，而不是几千个原子。</li>
+<li>手工判断一个生成的“配方”在化学上是否自洽（也就是 <code>is_valid</code> 检查的配位数规则）。</li>
+</ol>
+<hr />
+<h2 id="11-什么是金属有机框架">1.1 什么是金属有机框架</h2>
+<p>金属有机框架（MOF）是由两类零件搭成的晶体：</p>
+<div class="table-scroll"><table>
+<colgroup>
+<col style="width: 33%" />
+<col style="width: 33%" />
+<col style="width: 33%" />
+</colgroup>
+<thead>
+<tr>
+<th>零件</th>
+<th>化学本质</th>
+<th>典型例子</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>无机节点</strong>（次级构筑单元，SBU）</td>
+<td>金属离子或金属–氧簇，向外伸出固定数目的连接点</td>
+<td>MOF-5 中的 Zn₄O(CO₂)₆ 八面体（6 个连接点）</td>
+</tr>
+<tr>
+<td><strong>有机连接体</strong>（linker）</td>
+<td>带两个或多个配位基团的刚性有机分子</td>
+<td>对苯二甲酸根（2 个连接点）</td>
+</tr>
+</tbody>
+</table></div>
+<p>节点和连接体靠配位键连接，在三维空间周期性重复，得到内比表面积可达每克几千平方米的多孔骨架。这就是 MOF 被用于储气（H₂、CH₄）、分离（CO₂/N₂、Xe/Kr）和催化的原因。</p>
+<blockquote>
+<p>📖 <strong>教材对应</strong>：用<em>有方向的</em>构筑单元搭晶体，正是<strong>网格化学</strong>（reticular chemistry）的核心思想。见 Yaghi、Kalmutzki、Diercks《Introduction to Reticular Chemistry》（Wiley-VCH, 2019）讲次级构筑单元和拓扑的章节。金属中心的配位数与几何构型，任何一本无机化学教材都有，例如 Housecroft &amp; Sharpe《Inorganic Chemistry》中 d 区配合物的章节。</p>
+</blockquote>
+<h2 id="12-拓扑设计蓝图">1.2 拓扑：设计蓝图</h2>
+<p>把 MOF 简化到“哪个零件连着哪个零件”，就得到一张<strong>网</strong>（net）：顶点是节点，边是连接体。化学家用三字母的 <strong>RCSR 符号</strong>给网命名：</p>
+<div class="table-scroll"><table>
+<thead>
+<tr>
+<th>符号</th>
+<th>顶点连接数</th>
+<th>著名 MOF</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>pcu</code></td>
+<td>6 连接，简单立方</td>
+<td>MOF-5 / IRMOF 系列</td>
+</tr>
+<tr>
+<td><code>dia</code></td>
+<td>4 连接，金刚石型</td>
+<td>许多四面体 Zn/Cu MOF</td>
+</tr>
+<tr>
+<td><code>srs</code></td>
+<td>3 连接，手性</td>
+<td>SrSi₂ 网</td>
+</tr>
+<tr>
+<td><code>acs</code></td>
+<td>6 连接，三棱柱</td>
+<td>MIL-88 家族</td>
+</tr>
+</tbody>
+</table></div>
+<p>拓扑规定了蓝图中每个<em>槽位</em>上的零件必须有几个连接点，这个数就是该槽位的<strong>配位数（CN）</strong>。</p>
+<p>EGMOF 的词表里有 <strong>1,286 种拓扑</strong>（<code>src/egmof/desc2mof/data/topology.txt</code>）。每种拓扑的节点槽位 CN 和边槽位个数存在 <code>mof_topo_cn_dict.pkl</code> 里，可以自己看：</p>
+<pre class="python"><code>import pickle
+t = pickle.load(open(&quot;src/egmof/desc2mof/data/mof_topo_cn_dict.pkl&quot;, &quot;rb&quot;))
+print(t[&quot;pcu&quot;])   # (array([6]), 1)  -&gt; 一个 6 连接节点槽位，一个边槽位
+print(t[&quot;srs&quot;])   # (array([3]), 1)  -&gt; 一个 3 连接节点槽位，一个边槽位</code></pre>
+<p>边总是连接两个节点，所以每个边槽位的 CN 都是 2。一个拓扑要求的 CN 列表就是</p>
+<pre><code>expected_cns = node_cns + [2] * edge_count        # 例如 pcu -&gt; [6, 2]</code></pre>
+<p>这一行（来自 <code>src/egmof/desc2mof/utils.py</code> 的 <code>is_valid</code>，以及 Rust 端 <code>metadata.json</code> 里的 <code>topo_cn_dict</code>）就是 EGMOF 检查的全部化学“语法”。</p>
+<blockquote>
+<p>📖 <strong>教材对应</strong>：O’Keeffe、Peskov、Ramsden、Yaghi，RCSR 数据库与晶体网络符号，<em>Acc. Chem. Res.</em> <strong>41</strong>, 1782 (2008)；O’Keeffe &amp; Yaghi，把 MOF 晶体结构拆解成底层网络，<em>Chem. Rev.</em> <strong>112</strong>, 675 (2012)。Batten、Neville、Turner《Coordination Polymers: Design, Analysis and Application》（RSC, 2009）有一整章入门级的网络拓扑介绍。</p>
+</blockquote>
+<h2 id="13-pormake从配方到晶体">1.3 PORMAKE：从配方到晶体</h2>
+<p><a href="https://github.com/Sangwon91/PORMAKE">PORMAKE</a>（Lee 等，<em>ACS Appl. Mater. Interfaces</em> 2021）用三样东西组装三维晶体：</p>
+<ol type="1">
+<li>一个拓扑（<code>pcu</code>）；</li>
+<li>每个节点槽位一个构筑块（<code>N123</code>，库里的 6 连接金属簇）；</li>
+<li>每个边槽位一个构筑块（<code>E10</code>，2 连接的有机连接体）。</li>
+</ol>
+<p>于是 MOF 的名字就是 <code>拓扑+节点+边</code>，例如 <strong><code>pcu+N123+E10</code></strong>。EGMOF 的数据集是约 50 万个这样生成的假想 MOF，所以 MOF <em>就是</em>这样一个名字，生成 MOF 就是生成名字。<code>src/egmof/builder/build_MOFs.py</code> 再把名字变回 <code>.cif</code> 文件。</p>
+<h2 id="14-把名字写成-token-句子">1.4 把名字写成 token 句子</h2>
+<p>Desc2MOF 不直接写名字，而是写 <strong>token</strong>（<code>src/egmof/desc2mof/dataset.py</code> 的 <code>bb2tkn</code>）：</p>
+<pre class="text"><code>[SOS]  pcu  [CN_6] N123 [SEP]  [CN_2] [H] [C] [=C] … [#CH0] [Lr] [SEP]  [EOS]
+        │    └─ 节点槽位 ──┘    └──── 边槽位：E10 写成 48 个 SELFIES token ────┘
+       拓扑</code></pre>
+<p>每个构筑块前面是它的 CN token，后面用 <code>[SEP]</code> 收尾。534 个金属节点（如 <code>N123</code>）和 <code>metal_edge.txt</code> 中的 20 个边标识符分别编码为单个 token。列表中有一个特殊值 <code>E0</code>，代表直接连接两端，组装器为该边传入 <code>None</code>。所有有机构筑块都用 SELFIES 字符串（第 4 章）逐原子写出来：<code>bb2selfies.pkl</code> 里的 156 个库内边和 92 个有机库内节点（<code>E10</code> 也在其中），以及模型新发明的任何配体。接到框架上的原子用假原子 <code>[Lr]</code>（铹，真实配体里永远不会出现）标记，所以 SELFIES 构筑块的“CN”就是其中 <code>[Lr]</code> 的个数。这些字符串很长：<code>bb2selfies.pkl</code> 全部 248 条的中位数是 <strong>44 个 SELFIES token</strong>，最长的（有机节点 <code>N704</code>）有 <strong>298 个</strong>；只看 156 个二连接的边连接体（<code>E*</code>），中位数 <strong>36</strong>、最长 92；92 个多连接的有机节点（<code>N*</code>，各带 3–8 个 <code>[Lr]</code>）更长。记住这些数，它们解释了我们在 Rust 引擎里修掉的一个真实 bug（第 7 章）。</p>
+<h2 id="15-有效性规则手算一遍">1.5 有效性规则：手算一遍</h2>
+<p><code>is_valid</code> 接受一个 token 句子，当且仅当：</p>
+<ol type="1">
+<li>非空，且第一个 token 是已知拓扑；</li>
+<li>按 <code>[SEP]</code> 切开、去掉 CN token 后，片段数等于 <code>len(expected_cns)</code>；</li>
+<li>每个<strong>单 token</strong> 片段都是库内构筑块，且其 CN 等于槽位 CN；</li>
+<li>每个<strong>多 token</strong>（SELFIES）片段恰好含 CN 个 <code>[Lr]</code>，并且经得起 SELFIES 往返：<code>encoder(decoder(s)) == s</code>。</li>
+</ol>
+<p><strong>例子</strong>：拓扑 <code>pcu</code> 要求 <code>[6, 2]</code>。</p>
+<div class="table-scroll"><table>
+<colgroup>
+<col style="width: 33%" />
+<col style="width: 33%" />
+<col style="width: 33%" />
+</colgroup>
+<thead>
+<tr>
+<th>候选</th>
+<th>结论</th>
+<th>原因</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>pcu [CN_6] N123 [SEP] [CN_2] E0 [SEP]</code></td>
+<td>✅ 有效</td>
+<td><code>N123</code> 匹配六连接节点，<code>E0</code> 匹配二连接边槽</td>
+</tr>
+<tr>
+<td><code>pcu [CN_6] N123 [SEP]</code></td>
+<td>❌</td>
+<td>只有 1 个片段，需要 2 个</td>
+</tr>
+<tr>
+<td><code>pcu [CN_6] E0 [SEP] [CN_2] N123 [SEP]</code></td>
+<td>❌</td>
+<td>节点槽要 CN 6，<code>E0</code> 对应二连接边槽（先节点后边）</td>
+</tr>
+<tr>
+<td><code>pcu [CN_6] N123 [SEP] [CN_2] [C][=C][Lr] [SEP]</code></td>
+<td>❌</td>
+<td>SELFIES 边只有 1 个 <code>[Lr]</code>，需要 2 个</td>
+</tr>
+</tbody>
+</table></div>
+<p>用 Rust 命令行可以复现这些判定，它打印的失败原因与 Python 的 <code>log_list</code> 一字不差：</p>
+<pre class="bash"><code>egmof-rs validate --models-dir models --input my_tokens.json</code></pre>
+<p>（<code>my_tokens.json</code> 里是若干个 token id 列表。像 Rust 的束一样，每个列表以 <code>[SOS]</code> = 1 开头；Python <code>generate_beam</code> 的输出已经去掉了 <code>[SOS]</code>，需要自己在开头补上 1。）</p>
+<p>示例 CIF 把这种直接连接逐边标为 <code>None</code>。同一个结构还可以用来区分拓扑连接数和铜原子的化学配位数。<a href="../structure-and-adsorption.html">晶胞算例</a> · <a href="https://github.com/FelixJiashengFu/EGMOF/blob/main/src/egmof/builder/build_MOFs.py">组装代码</a></p>
+<h2 id="16-这种表示妙在哪以及它做不到什么">1.6 这种表示妙在哪（以及它做不到什么）</h2>
+<ul>
+<li><strong>有效性几乎白送</strong>：直接生成三维结构要学会键长、键角和周期性；生成名字只需满足上面的 CN 规则，几何交给 PORMAKE。</li>
+<li><strong>词表小</strong>：1,885 个 token 描述 10⁵–10⁶ 个 MOF。</li>
+<li><strong>局限</strong>：只有能写成<em>一个拓扑 + PORMAKE 式构筑块</em>的 MOF 才存在于这个世界里；穿插、缺陷、无序、柔性框架都看不见。通过 <code>is_valid</code> 的配方在组装时仍可能几何失败（<code>builder/build_MOFs.py</code> 和 <code>egmof.py</code> 里的原子数上限、无金属（<code>COF</code>）检查和 4.5 Å 最短晶胞边长能拦下一部分）。</li>
+</ul>
+<h2 id="习题">习题</h2>
+<ol type="1">
+<li>用 <code>mof_topo_cn_dict.pkl</code> 找三个 <code>expected_cns</code> 长度为 4 的拓扑。这样的 MOF 需要几个构筑块？</li>
+<li>为什么 EGMOF 把节点片段放在边片段前面？如果模型反过来输出，<code>is_valid</code> 哪里会出错？</li>
+<li>数一数 <code>E1</code> 的 SELFIES（<code>bb2selfies.pkl</code>）里有几个 <code>[Lr]</code>。它能当边用吗？</li>
+<li><em>（化学）</em> MOF-5 通常被描述为 <code>pcu</code>。哪部分是 6 连接节点，哪部分是边？</li>
+</ol>
+<details>
+<summary>
+提示
+</summary>
+<ol type="1">
+<li><code>[k for k, v in t.items() if len(v[0]) + int(v[1]) == 4][:3]</code>；四个（两个节点两个边，或三个节点一个边……）。</li>
+<li><code>expected_cns</code> 按“先节点 CN、后边 CN”构造，并逐位置比较。</li>
+<li>两个 <code>[Lr]</code>，CN 为 2，可以当边。</li>
+<li>Zn₄O(CO₂)₆ 簇是 6 连接节点；对苯二甲酸根是边。</li>
+</ol>
+</details>
+</main></body></html>

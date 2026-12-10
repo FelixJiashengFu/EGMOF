@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Chapter 4 · Desc2MOF: translating numbers into a MOF recipe · EGMOF</title><link rel="stylesheet" href="../../../reading.css"></head>
+<body><header><nav aria-label="Navigation"><a href="../../../index.html">EGMOF · Site home</a>
+<a href="../README.html">Chapter index</a><a href="https://github.com/FelixJiashengFu/EGMOF/blob/main/docs/guide/en/04-transformer-desc2mof.md">Markdown source</a></nav></header>
+<main><h1 id="chapter-4--desc2mof-translating-numbers-into-a-mof-recipe">Chapter 4 · Desc2MOF: translating numbers into a MOF recipe</h1>
+<blockquote>
+<p>中文版: <a href="../zh/04-transformer-desc2mof.html">../zh/04-transformer-desc2mof.md</a> · Index: <a href="../README.html">../README.md</a></p>
+</blockquote>
+<p><strong>Goals</strong></p>
+<ol type="1">
+<li>See Desc2MOF as machine translation: source “sentence” = 183 descriptor values, target sentence = MOF tokens.</li>
+<li>Understand teacher forcing, the causal mask, and why the model needs SELFIES for new linkers.</li>
+<li>Run beam search by hand, with and without the GNMT length penalty, and know exactly which variant EGMOF uses.</li>
+</ol>
+<hr />
+<h2 id="41-the-architecture-as-translation">4.1 The architecture as translation</h2>
+<div class="table-scroll"><table>
+<colgroup>
+<col style="width: 33%" />
+<col style="width: 33%" />
+<col style="width: 33%" />
+</colgroup>
+<thead>
+<tr>
+<th>Translation</th>
+<th>Desc2MOF</th>
+<th>Code</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>source tokens</td>
+<td>183 scalars, each embedded by <code>Linear(1, 256)</code> + sinusoidal position</td>
+<td><code>EmbeddingWithPositionalEncoding</code></td>
+</tr>
+<tr>
+<td>encoder</td>
+<td>3 Transformer encoder layers, 8 heads</td>
+<td><code>Encoder</code> → memory <code>[B, 183, 256]</code></td>
+</tr>
+<tr>
+<td>target tokens</td>
+<td><code>[SOS] topo [CN] bb [SEP] … [EOS]</code>, vocabulary 1,885</td>
+<td><code>TokenEmbedding</code>, <code>PositionalEncodingOnly</code></td>
+</tr>
+<tr>
+<td>decoder</td>
+<td>3 Transformer decoder layers with causal self-attention and cross-attention to the memory</td>
+<td><code>TransformerDecoder</code></td>
+</tr>
+<tr>
+<td>output</td>
+<td><code>Linear(256, 1885)</code> → logits</td>
+<td><code>output_head</code></td>
+</tr>
+</tbody>
+</table></div>
+<p>Treating each descriptor as a “word” lets cross-attention learn which descriptors matter for which token: e.g. pore-size descriptors for the topology, metal-centred RACs for the node.</p>
+<p><strong>Training (teacher forcing).</strong> The decoder input is the true sequence shifted right (<code>[SOS] + seq</code>), the label is <code>seq + [EOS]</code> (<code>CSVDataset.make_target_data</code>). A causal mask (<code>torch.triu(..., diagonal=1)</code>) stops position <code>t</code> from peeking at <code>t+1…</code>. Cross-entropy averages over non-PAD targets. The preset sets <code>alpha: 0.1</code> and adds a structural combination loss. The reference topology, token role and expected connectivity determine the allowed vocabulary. The code sums incompatible probability mass over positions, averages over samples, and scales it by <code>alpha</code>. <a href="https://github.com/FelixJiashengFu/EGMOF/blob/main/src/egmof/desc2mof/model.py#L338-L382">Training loop</a> · <a href="../model-derivations_en.html">Worked example</a></p>
+<blockquote>
+<p>📖 <strong>Textbook link.</strong> Prince, <em>Understanding Deep Learning</em>, <strong>Ch. 12 “Transformers”</strong> (self- and cross-attention, encoder–decoder, masking). Bishop &amp; Bishop, <em>Deep Learning</em>, <strong>Ch. 12 “Transformers”</strong>. Zhang, Lipton, Li &amp; Smola, <em>Dive into Deep Learning</em> (CUP, 2023; numbering as in the print edition, online at en-v2.d2l.ai), <strong>Ch. 10</strong> (encoder–decoder, seq2seq, §10.8 beam search) and <strong>Ch. 11 “Attention Mechanisms and Transformers”</strong>. Jurafsky &amp; Martin, <em>Speech and Language Processing</em> (3rd ed. draft), the chapter on machine translation and encoder–decoder models (chapter numbers change between drafts). Original: Vaswani <em>et al.</em>, NeurIPS 2017.</p>
+</blockquote>
+<h2 id="42-why-selfies">4.2 Why SELFIES</h2>
+<p>A library building block is one token (<code>N101</code>). A <em>new</em> organic linker must be spelled out atom by atom, and a string language for molecules is needed. SMILES (Weininger 1988) is compact but fragile: a random SMILES string is usually invalid (unbalanced brackets, unclosed rings). <strong>SELFIES</strong> (Krenn <em>et al.</em>, <em>Mach. Learn.: Sci. Technol.</em> <strong>1</strong>, 045024 (2020)) is designed so that <em>every</em> string decodes to some valid molecule: ring closures and branches refer to the next symbols by count, and valence is enforced during decoding.</p>
+<p>EGMOF’s SELFIES alphabet has 30 symbols (<code>selfies.txt</code>), including <code>[Lr]</code> for connection points. Two checks remain necessary even with SELFIES:</p>
+<ul>
+<li>the number of <code>[Lr]</code> must equal the slot’s CN (a molecule can be valid but have the wrong number of arms);</li>
+<li>the string must be <em>canonical</em>: <code>encoder(decoder(s)) == s</code>. Decoding is robust, so a sloppy string may decode to a different molecule than intended; the round trip catches that.</li>
+</ul>
+<h2 id="43-beam-search-by-hand">4.3 Beam search, by hand</h2>
+<p>At inference the decoder generates left to right. Greedy decoding keeps the single best token each step; <strong>beam search</strong> keeps the <code>k</code> best partial sequences ranked by total log-probability. The default width is five. With weights available, the validator ranks valid beams by WMSE. Without weights, Python retains beam 0 if any beam in the group is valid, even when beam 0 fails the grammar check. <a href="https://github.com/FelixJiashengFu/EGMOF/blob/main/src/egmof/generate.py#L149-L185">Selection</a></p>
+<p><strong>Toy example</strong>, vocabulary {A, B, EOS}, <code>k = 2</code>. Log-probabilities given by the model (each row is a distribution: its probabilities sum to 1 up to rounding):</p>
+<div class="table-scroll"><table>
+<thead>
+<tr>
+<th>step</th>
+<th>prefix</th>
+<th>log p(A)</th>
+<th>log p(B)</th>
+<th>log p(EOS)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1</td>
+<td><code>SOS</code></td>
+<td>−0.4</td>
+<td>−1.2</td>
+<td>−3.5</td>
+</tr>
+<tr>
+<td>2</td>
+<td><code>SOS A</code></td>
+<td>−2.3</td>
+<td>−0.9</td>
+<td>−0.7</td>
+</tr>
+<tr>
+<td>2</td>
+<td><code>SOS B</code></td>
+<td>−2.3</td>
+<td>−2.6</td>
+<td>−0.2</td>
+</tr>
+<tr>
+<td>3</td>
+<td><code>SOS A B</code></td>
+<td>−2.2</td>
+<td>−1.9</td>
+<td>−0.3</td>
+</tr>
+</tbody>
+</table></div>
+<ul>
+<li>Step 1 keeps <code>A</code> (−0.4) and <code>B</code> (−1.2).</li>
+<li>Step 2 candidates: <code>A·EOS</code> −1.1, <code>A·B</code> −1.3, <code>B·EOS</code> −1.4, <code>A·A</code> −2.7, … Keep <code>A·EOS</code> (finished) and <code>A·B</code>.</li>
+<li>Step 3: <code>A·EOS</code> is <strong>frozen</strong>: it keeps score −1.1 and is not extended (EOS locking). <code>A·B</code> extends to <code>A·B·EOS</code> −1.6. Keep both; all beams have ended, stop.</li>
+</ul>
+<p>Final ranking with raw scores: <code>A·EOS</code> (−1.1) &gt; <code>A·B·EOS</code> (−1.6).</p>
+<p><strong>Length penalty.</strong> Raw log-probabilities favour short sequences (every token costs probability). GNMT (Wu <em>et al.</em>, 2016) divides by <code>lp(L) = ((5 + L)/6)^α</code>, where <code>L</code> counts generated tokens including EOS. With α = 0.6: <code>A·EOS</code> → −1.1 / 1.097 = −1.003; <code>A·B·EOS</code> → −1.6 / 1.188 = −1.346. Same order here, but in long MOF sequences (a typical two-connected library linker is ~36 SELFIES tokens) the penalty can change which beams survive.</p>
+<p><strong>What EGMOF actually uses.</strong> <code>Decoder.generate_beam</code> <em>supports</em> the GNMT penalty (<code>use_gnmt_length_penalty=True</code>), but <code>run_desc2mof</code> calls it with the default <strong><code>False</code></strong>, <code>temperature = 1</code>, and <code>max_token_len = 512</code>. The first version of <code>egmof-rs</code> hard-coded α = 0.6 and defaulted to a maximum of 64 tokens (<code>--max-len 64</code>); this guide’s companion PR restored Python’s defaults (<code>--length-penalty 0</code>, <code>--max-len 512</code>) and proves equality with a token-for-token test (Chapter 7).</p>
+<p><strong>Temperature.</strong> The search ranks by <code>log_softmax(logits / T)</code>. <code>T &gt; 1</code> flattens the next-token distribution, <code>T &lt; 1</code> sharpens it. With beam search (unlike sampling) <code>T</code> only changes how scores add up across steps, so its effect is milder than you might expect.</p>
+<blockquote>
+<p>📖 <strong>Textbook link.</strong> Beam search and length normalisation: <em>Dive into Deep Learning</em> (CUP 2023), <strong>§10.8 “Beam Search”</strong> (§9.8 in the Chinese edition); Jurafsky &amp; Martin, the machine-translation chapter (beam search, length normalisation). GNMT: Wu <em>et al.</em>, arXiv:1609.08144 (2016), §7.</p>
+</blockquote>
+<h2 id="44-two-implementation-details-worth-knowing">4.4 Two implementation details worth knowing</h2>
+<ol type="1">
+<li><strong>Why per-beam top-k is enough.</strong> Python takes one <code>topk</code> over all <code>beam × vocab</code> candidates. Rust takes the top-k tokens of each beam, then the global top-k. Same result: candidates from one beam share the same length (hence the same penalty), so a candidate outside its own beam’s top-k cannot be in the global top-k.</li>
+<li><strong>Frozen beams.</strong> Python keeps extending a finished beam with EOS (log-prob 0, length unchanged); Rust appends PAD. Both are stripped before validation and MOF2Desc, so the outputs are identical.</li>
+</ol>
+<h2 id="exercises">Exercises</h2>
+<ol type="1">
+<li>Redo the toy example with <code>k = 1</code> (greedy). Which sequence do you get?</li>
+<li>With α = 2, what are the penalised scores of <code>A·EOS</code> and <code>A·B·EOS</code>? Does the order change?</li>
+<li>Why is <code>max_len = 64</code> too small for EGMOF? (Hint: Chapter 1, median edge-linker length; the topology token, two median edge linkers (each with its CN and SEP) and EOS already need <code>1 + 2·(1 + 36 + 1) + 1 = 78</code> tokens, before any node.)</li>
+<li><em>(Code)</em> In <code>egmof-rs/src/beam.rs</code>, find where frozen beams are handled and where <code>lens[b] + 1</code> implements “EOS counts, SOS does not”.</li>
+</ol>
+<details>
+<summary>
+Answers
+</summary>
+<ol type="1">
+<li><code>A</code> then <code>EOS</code> (−0.7 beats −0.9): <code>A·EOS</code>.</li>
+<li><code>lp(2) = (7/6)² = 1.361</code> → −0.808; <code>lp(3) = (8/6)² = 1.778</code> → −0.900. Order unchanged, gap narrower.</li>
+<li>78 tokens before any node segment; the old cap truncated such sequences, producing invalid beams.</li>
+</ol>
+</details>
+</main></body></html>

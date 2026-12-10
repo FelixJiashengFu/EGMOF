@@ -75,7 +75,7 @@ Desc2MOF does not write the name directly; it writes **tokens** (`bb2tkn` in `sr
      topology
 ```
 
-Each building block is preceded by its CN token and closed by `[SEP]`. Only the 534 metal nodes (`metal_node.txt`, `N123` among them) and the 20 metal-containing edges (`metal_edge.txt`, e.g. `E0`) are single tokens. Every organic building block is spelled out as a SELFIES string (Chapter 4): the 156 library edges and 92 organic library nodes stored in `bb2selfies.pkl` (`E10` included), and any new linker the model invents. The atoms that attach to the framework are marked with the dummy atom `[Lr]` (lawrencium, chosen because it never appears in real linkers), so the "CN" of a SELFIES block is the number of `[Lr]` it contains. These strings are long: over all 248 entries of `bb2selfies.pkl` the median is **44 SELFIES tokens** and the longest (the organic node `N704`) has **298**; the 156 two-connected edge linkers (`E*`) alone have a median of **36** and a maximum of 92, while the 92 multitopic organic nodes (`N*`, 3–8 `[Lr]` each) are longer. Keep those numbers in mind; they explain a real bug we fixed in the Rust engine (Chapter 7).
+Each building block is preceded by its CN token and closed by `[SEP]`. The 534 metal nodes (including `N123`) and the 20 edge identifiers in `metal_edge.txt` each use a single token. One special entry, `E0`, specifies a direct connection. The builder assigns `None` to that edge. Every organic building block is spelled out as a SELFIES string (Chapter 4): the 156 library edges and 92 organic library nodes stored in `bb2selfies.pkl` (`E10` included), and any new linker the model invents. The atoms that attach to the framework are marked with the dummy atom `[Lr]` (lawrencium, chosen because it never appears in real linkers), so the "CN" of a SELFIES block is the number of `[Lr]` it contains. These strings are long: over all 248 entries of `bb2selfies.pkl` the median is **44 SELFIES tokens** and the longest (the organic node `N704`) has **298**; the 156 two-connected edge linkers (`E*`) alone have a median of **36** and a maximum of 92, while the 92 multitopic organic nodes (`N*`, 3–8 `[Lr]` each) are longer. Keep those numbers in mind; they explain a real bug we fixed in the Rust engine (Chapter 7).
 
 ## 1.5 The validity rule, worked by hand
 
@@ -90,9 +90,9 @@ Each building block is preceded by its CN token and closed by `[SEP]`. Only the 
 
 | Candidate | Verdict | Why |
 | --- | --- | --- |
-| `pcu [CN_6] N123 [SEP] [CN_2] E0 [SEP]` | ✅ valid | `N123` has CN 6, `E0` has CN 2 |
+| `pcu [CN_6] N123 [SEP] [CN_2] E0 [SEP]` | ✅ valid | `N123` fits the six-connected node slot, `E0` fits the two-ended edge slot |
 | `pcu [CN_6] N123 [SEP]` | ❌ | 1 segment, expected 2 |
-| `pcu [CN_6] E0 [SEP] [CN_2] N123 [SEP]` | ❌ | slot 0 needs CN 6, `E0` has CN 2 (order matters: nodes first, then edges) |
+| `pcu [CN_6] E0 [SEP] [CN_2] N123 [SEP]` | ❌ | slot 0 needs CN 6, while `E0` represents a two-ended edge slot (nodes precede edges) |
 | `pcu [CN_6] N123 [SEP] [CN_2] [C][=C][Lr] [SEP]` | ❌ | SELFIES edge has one `[Lr]`, the slot needs 2 |
 
 You can reproduce the verdicts with the Rust CLI, which prints the same failure reasons as Python's `log_list`:
@@ -102,6 +102,8 @@ egmof-rs validate --models-dir models --input my_tokens.json
 ```
 
 (`my_tokens.json` holds a list of token-id lists. Start each one with `[SOS]` = 1, as Rust beams do; for output of Python's `generate_beam`, which has its `[SOS]` removed, prepend the 1 yourself.)
+
+The example CIF labels each direct edge as `None`. In the same crystal you can compare the connectivity of a node to the chemical coordination of an individual copper atom. [Worked cell example](../structure-and-adsorption_en.md) · [Assembly code](../../../src/egmof/builder/build_MOFs.py)
 
 ## 1.6 Why this representation is clever (and what it cannot do)
 

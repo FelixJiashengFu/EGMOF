@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#163930">
+  <meta name="description" content="跟随 EGMOF 论文原图，从吸附物理、条件扩散和序列解码，读懂金属有机框架的逆向设计。">
+  <title>EGMOF · 金属有机框架逆向设计导读</title>
+  <link rel="stylesheet" href="site/style.css">
+  <script src="site/reader.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">跳至正文</a>
+<header class="masthead">
+  <div class="wrap mast-inner">
+    <a class="wordmark" href="#main" aria-label="EGMOF 研究导读首页">EGMOF<span class="mast-divider"></span><small>研究导读</small></a>
+    <nav aria-label="页面章节"><a href="#pipeline">模型原理</a><a href="#figures">论文图谱</a><a href="#lab">交互算例</a><a href="#reading">源码与章节</a></nav>
+    <a class="repo" href="https://github.com/FelixJiashengFu/EGMOF">GitHub ↗</a>
+  </div>
+</header>
+<main id="main">
+  <section class="cover" aria-labelledby="cover-title">
+    <div class="wrap cover-grid">
+      <div class="cover-copy">
+        <p class="paperline"><span lang="en">Nature Communications</span> · 2026</p>
+        <h1 id="cover-title">金属有机框架的<br><em>逆向设计</em></h1>
+        <p class="lede">给定氢气的目标吸附量，哪些金属节点、配体与拓扑可能满足它？EGMOF 用条件扩散提出描述符，再用 Transformer 把这些数值译成晶体构筑方案。</p>
+        <div class="actions"><a class="btn" href="#figures">阅读论文图谱 <span>↓</span></a><a class="cover-link" href="https://doi.org/10.1038/s41467-026-79640-0">期刊原文 ↗</a></div>
+      </div>
+      <figure class="specimen">
+        <div class="cell-image"><img src="site/msw-cell.webp" alt="msw 拓扑示例的单个晶胞，钴原子由含氧配体连接，细线勾勒周期边界。" width="900" height="900" fetchpriority="high"></div>
+        <figcaption><span class="specimen-name"><a href="https://github.com/FelixJiashengFu/EGMOF/blob/main/src/egmof/builder/examples/cifs/msw%2BN179%2BE138.cif">msw + N179 + E138 ↗</a><small>仓库示例 CIF · 单晶胞投影，省略氢</small></span><span class="legend"><i class="co"></i>Co <i class="oxygen"></i>O <i class="carbon"></i>C</span></figcaption>
+      </figure>
+    </div>
+  </section>
+
+  <section class="wrap section" id="pipeline" aria-labelledby="pipeline-title">
+    <div class="sect-head"><h2 id="pipeline-title">从性质到结构</h2><a href="https://github.com/FelixJiashengFu/EGMOF/blob/main/src/egmof/egmof.py">查看 Python 入口 ↗</a></div>
+    <div class="flows">
+      <article><p class="module">Prop2Desc</p><h3>采样描述符</h3><p>目标吸附量给出去噪的条件。模型逐步把高斯噪声还原为一组可能的描述符。176 个 RAC 家族分量概括原子的成键邻域，另 7 个分量记录孔隙与晶胞几何。</p><p class="mono">y → x ∈ ℝ¹⁸³</p></article>
+      <article><p class="module">Desc2MOF</p><h3>解码构筑单元</h3><p>Transformer 编码这组数值，根据描述符和已有前缀逐个选择词元。束搜索同时保留多条路径，得到拓扑、节点与连接体的组合；相似的描述符可以对应不同结构。</p><p class="mono">p(s | x) = ∏ p(sᵢ | s<sub>&lt;i</sub>, x)</p></article>
+      <article><p class="module">MOF2Desc</p><h3>回算与组装</h3><p>验证器把候选序列映射回描述符。在配置权重时，程序从通过语法检查的候选中选择加权误差最小者，再按阈值过滤。启用晶体构建后，PORMAKE 将构筑单元放入周期网络。</p><p class="mono">s → x̂ → WMSE</p></article>
+    </div>
+    <div class="physics"><h3>孔隙如何影响吸附？</h3><p>几何决定分子能否进入孔道，壁面势能影响它停留的位置。温度决定热涨落的尺度，压力通过化学势改变吸附分子数。大正则蒙特卡洛（GCMC）在固定温度、体积和化学势下，对插入、删除与移动分子进行采样；平均占据数给出模型条件下的吸附量。<a href="read/guide/structure-and-adsorption.html">配位化学与吸附物理推导 ↗</a></p></div>
+  </section>
+
+  <section class="paper-gallery" id="figures" aria-labelledby="figures-title"><div class="wrap section">
+    <div class="sect-head"><h2 id="figures-title">论文图谱</h2><a href="https://arxiv.org/abs/2511.03122v3">arXiv:2511.03122v3 ↗</a></div>
+    <div class="gallery-layout">
+      <div class="gallery-side"><nav class="fig-list" aria-label="选择论文图"><a href="#fig-1"><span class="fignum">Fig. 01</span><span>模型架构</span></a>
+<a href="#fig-2"><span class="fignum">Fig. 02</span><span>条件吸附分布</span></a>
+<a href="#fig-3"><span class="fignum">Fig. 03</span><span>小样本与计算成本</span></a>
+<a href="#fig-4"><span class="fignum">Fig. 04</span><span>跨数据库泛化</span></a>
+<a href="#fig-5"><span class="fignum">Fig. 05</span><span>描述符与性质</span></a>
+<a href="#fig-6"><span class="fignum">Fig. 06</span><span>加权候选筛选</span></a>
+<a href="#fig-7"><span class="fignum">Fig. 07</span><span>扩散去噪轨迹</span></a></nav>
+      <p class="credit">原图来自 Han、Kang 等人的 EGMOF 论文。可点开各图查看原始分辨率。<a href="https://creativecommons.org/licenses/by-nc-nd/4.0/">CC BY-NC-ND 4.0 ↗</a></p></div>
+      <div class="plates"><figure class="plate" id="fig-1"><figcaption><div class="plate-title"><h3>描述符怎样连接两个模型？</h3><a href="figures/fig1_framework.png" aria-label="打开图 1 原图">原图 ↗</a></div><p>先看 a 中性质、描述符与结构的关系，再沿 b 的箭头观察两个训练任务。性质标签参与条件扩散；拓扑与构筑单元来自序列解码。</p></figcaption><a class="plate-image" href="figures/fig1_framework.png" aria-label="查看图 1 的原始分辨率"><img src="figures/fig1_framework.png" alt="图 1，模型架构。描述符怎样连接两个模型？" loading="lazy"></a></figure>
+<figure class="plate" id="fig-2"><figcaption><div class="plate-title"><h3>提高目标吸附量，生成分布怎样移动？</h3><a href="figures/fig2_h2_conditional_generation.png" aria-label="打开图 2 原图">原图 ↗</a></div><p>对照不同目标下分布的中心与宽度，再比较代表性结构的 GCMC 结果。图中个例回答的是某个结构是否接近目标，分布描述的是一批生成候选。</p></figcaption><a class="plate-image" href="figures/fig2_h2_conditional_generation.png" aria-label="查看图 2 的原始分辨率"><img src="figures/fig2_h2_conditional_generation.png" alt="图 2，条件吸附分布。提高目标吸附量，生成分布怎样移动？" loading="lazy"></a></figure>
+<figure class="plate" id="fig-3"><figcaption><div class="plate-title"><h3>当训练样本变少，哪些指标还能保持？</h3><a href="figures/fig3_benchmark_comparison.png" aria-label="打开图 3 原图">原图 ↗</a></div><p>横向对照相同样本数下各模型的结构有效率与条件命中率，并观察命中窗口的定义。另两个面板记录训练耗时与显存；它们度量不同的计算成本。</p></figcaption><a class="plate-image" href="figures/fig3_benchmark_comparison.png" aria-label="查看图 3 的原始分辨率"><img src="figures/fig3_benchmark_comparison.png" alt="图 3，小样本与计算成本。当训练样本变少，哪些指标还能保持？" loading="lazy"></a></figure>
+<figure class="plate" id="fig-4"><figcaption><div class="plate-title"><h3>同一个描述符空间能覆盖哪些性质？</h3><a href="figures/fig4_diverse_databases.png" aria-label="打开图 4 原图">原图 ↗</a></div><p>按数据库比较不同性质任务，再看描述符对性质的可预测性与命中率之间的关系。跨数据集解释差异时，应一起考虑样本规模、性质标签和结构来源。</p></figcaption><a class="plate-image" href="figures/fig4_diverse_databases.png" aria-label="查看图 4 的原始分辨率"><img src="figures/fig4_diverse_databases.png" alt="图 4，跨数据库泛化。同一个描述符空间能覆盖哪些性质？" loading="lazy"></a></figure>
+<figure class="plate" id="fig-5"><figcaption><div class="plate-title"><h3>储氢量与带隙依赖相同的特征吗？</h3><a href="figures/fig5_descriptor_distributions_emd.png" aria-label="打开图 5 原图">原图 ↗</a></div><p>比较不同目标条件的孔隙率和金属中心描述符分布。EMD 衡量分布移动的程度，特征重要性来自预测模型，两项指标可以分别升高；相关性本身不足以确定因果。</p></figcaption><a class="plate-image" href="figures/fig5_descriptor_distributions_emd.png" aria-label="查看图 5 的原始分辨率"><img src="figures/fig5_descriptor_distributions_emd.png" alt="图 5，描述符与性质。储氢量与带隙依赖相同的特征吗？" loading="lazy"></a></figure>
+<figure class="plate" id="fig-6"><figcaption><div class="plate-title"><h3>改变权重，为什么会改变最终候选？</h3><a href="figures/fig6_guided_decoding.png" aria-label="打开图 6 原图">原图 ↗</a></div><p>先读 a 的候选生成与回算路径，再比较 b 中不同引导策略。把一个描述符分量的权重调高，会增加偏离该分量的代价。下方交互算例可以逐项检查这一变化。</p></figcaption><a class="plate-image" href="figures/fig6_guided_decoding.png" aria-label="查看图 6 的原始分辨率"><img src="figures/fig6_guided_decoding.png" alt="图 6，加权候选筛选。改变权重，为什么会改变最终候选？" loading="lazy"></a></figure>
+<figure class="plate" id="fig-7"><figcaption><div class="plate-title"><h3>一个描述符样本如何逐渐接近目标区域？</h3><a href="figures/fig7_denoising_trajectory.png" aria-label="打开图 7 原图">原图 ↗</a></div><p>沿时间步追踪孔隙率与表面积，再对照相应描述符解码出的晶体。各时间步分别执行结构解码，因此图中的晶体快照可用于观察生成过程，不能当作真实晶体的生长轨迹。</p></figcaption><a class="plate-image" href="figures/fig7_denoising_trajectory.png" aria-label="查看图 7 的原始分辨率"><img src="figures/fig7_denoising_trajectory.png" alt="图 7，扩散去噪轨迹。一个描述符样本如何逐渐接近目标区域？" loading="lazy"></a></figure></div>
+    </div>
+  </div></section>
+
+  <section class="wrap section lab" id="lab" aria-labelledby="lab-title">
+    <div class="sect-head"><h2 id="lab-title">让权重决定候选排名</h2><a href="https://github.com/FelixJiashengFu/EGMOF/blob/main/src/egmof/generate.py">cal_wmse 源码 ↗</a></div>
+    <div class="lab-grid">
+      <div><p class="intro">候选 A 的第一项描述符更准，候选 B 的第二项更准。哪一个更接近目标，取决于你如何衡量这两项偏差。</p>
+        <p>假设两条序列均通过语法检查。这个教学算例只取两个标准化分量，令权重之和为 1，使用与源码相同的加权均方误差。实际模型可使用 183 项特征权重。</p>
+        <div class="formula" aria-label="加权均方误差等于第一项误差平方乘以 w 加第二项误差平方乘以一减 w">WMSE = w Δ₁² + (1 − w) Δ₂²</div>
+        <p class="note">阈值取仓库默认值 0.5。源码先选有效候选中的最小误差，再要求其严格小于阈值。分数衡量描述符的一致程度，吸附性质还需单独评价。</p>
+      </div>
+      <div class="experiment"><fieldset><legend>两维描述符实验</legend>
+        <label for="weight">第一项权重 <span class="value" id="weight-value">0.75</span></label>
+        <input type="range" id="weight" min="0" max="100" step="1" value="75" aria-label="第一项权重百分比" disabled>
+        <div class="scale"><span>0 · 侧重第二项</span><span>侧重第一项 · 1</span></div>
+        <table class="scores"><caption>标准化残差与得分</caption><thead><tr><th scope="col">候选</th><th scope="col">Δ₁</th><th scope="col">Δ₂</th><th scope="col">WMSE</th></tr></thead><tbody>
+        <tr><th scope="row">A</th><td>0.2</td><td>1.0</td><td><output id="score-a">0.280</output></td></tr><tr><th scope="row">B</th><td>1.0</td><td>0.2</td><td><output id="score-b">0.760</output></td></tr></tbody></table>
+        <p id="winner" class="winner" role="status">保留候选 A，其误差 0.280 小于 0.5。</p>
+        <noscript><p>上表显示 w = 0.75 时的结果。启用 JavaScript 可调整权重。</p></noscript>
+      </fieldset></div>
+    </div>
+  </section>
+
+  <section class="library" id="reading" aria-labelledby="reading-title"><div class="wrap section">
+    <div class="sect-head"><h2 id="reading-title">源码与章节</h2><a href="https://github.com/FelixJiashengFu/EGMOF/blob/main/README_en.md" lang="en">English README ↗</a></div>
+    <div class="reading-grid"><div class="essays">
+      <a class="essay" href="read/guide/model-derivations.html"><span><strong>数学推导与模型实现</strong><small>从条件去噪到离散序列，沿采样和打分函数读公式。</small></span><span>↗</span></a>
+      <a class="essay" href="read/guide/structure-and-adsorption.html"><span><strong>配位、孔隙与吸附</strong><small>把孔径、可及体积、分子占据数与吸附量联系起来。</small></span><span>↗</span></a>
+      <a class="essay" href="read/ARCHITECTURE.html"><span><strong>项目架构树与数据流</strong><small>定位 Python 模型、Rust 工具、训练配置和验证入口。</small></span><span>↗</span></a>
+    <p class="bilingual"><a href="read/guide/model-derivations_en.html" lang="en">Model derivations ↗</a><a href="read/guide/structure-and-adsorption_en.html" lang="en">Structure &amp; adsorption ↗</a></p></div><div class="chapters"><h3>双语学习指南</h3><ol><li><a href="read/guide/zh/01-mof-chemistry.html">MOF 配位化学</a><a href="read/guide/en/01-mof-chemistry.html" lang="en" aria-label="MOF 配位化学，英文版">EN ↗</a></li>
+<li><a href="read/guide/zh/02-descriptors.html">结构描述符</a><a href="read/guide/en/02-descriptors.html" lang="en" aria-label="结构描述符，英文版">EN ↗</a></li>
+<li><a href="read/guide/zh/03-diffusion-prop2desc.html">Prop2Desc 条件扩散</a><a href="read/guide/en/03-diffusion-prop2desc.html" lang="en" aria-label="Prop2Desc 条件扩散，英文版">EN ↗</a></li>
+<li><a href="read/guide/zh/04-transformer-desc2mof.html">Desc2MOF 序列解码</a><a href="read/guide/en/04-transformer-desc2mof.html" lang="en" aria-label="Desc2MOF 序列解码，英文版">EN ↗</a></li>
+<li><a href="read/guide/zh/05-mof2desc-wmse-rf.html">MOF2Desc 反向验证</a><a href="read/guide/en/05-mof2desc-wmse-rf.html" lang="en" aria-label="MOF2Desc 反向验证，英文版">EN ↗</a></li>
+<li><a href="read/guide/zh/06-evaluation-adsorption.html">吸附与生成指标</a><a href="read/guide/en/06-evaluation-adsorption.html" lang="en" aria-label="吸附与生成指标，英文版">EN ↗</a></li>
+<li><a href="read/guide/zh/07-rust-engine.html">Rust 引擎与验证</a><a href="read/guide/en/07-rust-engine.html" lang="en" aria-label="Rust 引擎与验证，英文版">EN ↗</a></li></ol></div></div>
+  </div></section>
+</main>
+<footer class="wrap foot"><span>EGMOF <small>· FelixJiashengFu 维护的项目导读</small></span><div><a href="https://github.com/Yeonghun1675/EGMOF">上游实现 ↗</a><a href="https://zenodo.org/records/19362907">模型权重 ↗</a><a href="#main">回到顶部 ↑</a></div></footer>
+</body></html>

@@ -1,14 +1,15 @@
 from __future__ import annotations
 
-from typing import Any, Iterable, Optional, Sequence
+from collections.abc import Iterable, Sequence
+from typing import Any
 
 import numpy as np
 import pandas as pd
 
 
 def compute_validity_rate(
-    valid_mask: Optional[Sequence[bool] | np.ndarray] = None,
-    generated_tokens: Optional[Sequence[Sequence[int]]] = None,
+    valid_mask: Sequence[bool] | np.ndarray | None = None,
+    generated_tokens: Sequence[Sequence[int]] | None = None,
 ) -> float:
     """Compute structural validity rate in [0.0, 1.0].
 
@@ -56,7 +57,7 @@ def compute_novelty(
 
 def compute_wmse_stats(
     wmse_values: Sequence[float] | np.ndarray,
-) -> dict[str, Optional[float]]:
+) -> dict[str, float | None]:
     """Compute summary statistics (mean, std, median, min, max) for WMSE values."""
     arr = np.asarray(wmse_values, dtype=float)
     arr = arr[np.isfinite(arr)]
@@ -82,12 +83,12 @@ def compute_wmse_stats(
 def compute_property_metrics(
     pred_values: Sequence[float] | np.ndarray,
     target_values: float | Sequence[float] | np.ndarray,
-    target_std: Optional[float] = None,
-) -> dict[str, Optional[float]]:
+    target_std: float | None = None,
+) -> dict[str, float | None]:
     """Compute property prediction MAE, RMSE, and +-1 std hit rate."""
     preds = np.asarray(pred_values, dtype=float)
     if np.ndim(target_values) == 0:
-        targets = np.full_like(preds, float(target_values), dtype=float)
+        targets = np.full_like(preds, np.asarray(target_values, dtype=float).item(), dtype=float)
     else:
         targets = np.asarray(target_values, dtype=float)
 
@@ -112,7 +113,7 @@ def compute_property_metrics(
     mae = float(np.mean(abs_err))
     rmse = float(np.sqrt(np.mean(abs_err**2)))
 
-    hit_rate: Optional[float] = None
+    hit_rate: float | None = None
     if target_std is not None:
         if target_std < 0:
             raise ValueError(f"target_std must be non-negative, got {target_std}")
@@ -127,17 +128,17 @@ def compute_property_metrics(
 
 
 def evaluate_generated_mofs(
-    generated_df: Optional[pd.DataFrame] = None,
+    generated_df: pd.DataFrame | None = None,
     *,
-    mof_names: Optional[Sequence[str]] = None,
-    valid_mask: Optional[Sequence[bool] | np.ndarray] = None,
-    generated_tokens: Optional[Sequence[Sequence[int]]] = None,
-    reference_names: Optional[Iterable[str]] = None,
-    wmse_values: Optional[Sequence[float] | np.ndarray] = None,
-    pred_values: Optional[Sequence[float] | np.ndarray] = None,
-    target_values: Optional[float | Sequence[float] | np.ndarray] = None,
-    target_std: Optional[float] = None,
-    total_attempted: Optional[int] = None,
+    mof_names: Sequence[str] | None = None,
+    valid_mask: Sequence[bool] | np.ndarray | None = None,
+    generated_tokens: Sequence[Sequence[int]] | None = None,
+    reference_names: Iterable[str] | None = None,
+    wmse_values: Sequence[float] | np.ndarray | None = None,
+    pred_values: Sequence[float] | np.ndarray | None = None,
+    target_values: float | Sequence[float] | np.ndarray | None = None,
+    target_std: float | None = None,
+    total_attempted: int | None = None,
 ) -> dict[str, Any]:
     """Run closed-loop evaluation on generated MOFs.
 

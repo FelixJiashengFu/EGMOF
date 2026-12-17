@@ -1,18 +1,20 @@
-import torch
 import pickle
-import selfies
-import numpy as np
-import torch.nn as nn
-import torch.nn.functional as F
-from transformers import (
-    get_polynomial_decay_schedule_with_warmup,
-    get_cosine_schedule_with_warmup,
-    get_constant_schedule,
-    get_constant_schedule_with_warmup,
-)
-from . import __desc2mof_dir__
-from .dataset import MOF_ENCODE_DICT, MOF_DECODE_DICT, SOS_TOKEN, EOS_TOKEN, PAD_TOKEN, SEP_TOKEN, selfies2bb, CN_IDS
 
+import numpy as np
+import selfies
+import torch
+import torch.nn.functional as F
+
+from . import __desc2mof_dir__
+from .dataset import (
+    CN_IDS,
+    EOS_TOKEN,
+    MOF_DECODE_DICT,
+    MOF_ENCODE_DICT,
+    PAD_TOKEN,
+    SEP_TOKEN,
+    selfies2bb,
+)
 
 with open(f'{__desc2mof_dir__}/data/mof_topo_cn_dict.pkl', 'rb') as g:
     mof_topo_cn_dict =pickle.load(g)
@@ -23,7 +25,7 @@ with open(f'{__desc2mof_dir__}/data/bb_cn_dict.pkl', 'rb') as g:
 bb_cn_dict = {MOF_ENCODE_DICT[key]: value for key, value in bbname_cn_dict.items() if key in MOF_ENCODE_DICT}
 
 
-with open(f'{__desc2mof_dir__}/data/cn.txt', 'r') as g:
+with open(f'{__desc2mof_dir__}/data/cn.txt') as g:
     all_cn_list = g.read().strip().split()
 
 
@@ -45,7 +47,7 @@ def decode_token2mof(output, all_cn_list = all_cn_list):
         tkn_list =  [MOF_DECODE_DICT[token] for token in tokens if token not in [SEP_TOKEN, EOS_TOKEN, PAD_TOKEN]]
         tkn_list = ['+' if tkn in all_cn_list else tkn for tkn in tkn_list] 
         tkn_list = ''.join(tkn_list).split('+')
-        new_tkn_list  = [selfies2bb[tkn] if tkn in selfies2bb else tkn for tkn in tkn_list  ]
+        new_tkn_list = [selfies2bb.get(tkn, tkn) for tkn in tkn_list]
 
 
         mof_name_list.append('+'.join(new_tkn_list))   
@@ -180,7 +182,7 @@ def is_valid(all_output, SEP_TOKEN_ID,
                     if selfies_str != selfies.encoder(selfies.decoder(selfies_str)):
                         segment_check_fail = True
                         fail_reason = f"New SELFIES but Invalid SELFIES at {idx}.)"    
-                except Exception as e:
+                except (KeyError, ValueError, TypeError, selfies.EncoderError, selfies.DecoderError) as e:
                     segment_check_fail = True
                     fail_reason = f"SELFIES ERROR AT {idx}: {e}"               
 

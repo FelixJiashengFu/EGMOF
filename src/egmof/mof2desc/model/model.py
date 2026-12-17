@@ -1,21 +1,17 @@
-import os
-import math
-import torch
+import lightning as pl
 import numpy as np
 import pandas as pd
-import torch.nn as nn
-import torch.optim as optim
+import torch
 import torch.nn.functional as F
-import lightning as pl
-from transformers import get_cosine_schedule_with_warmup
 from sklearn.metrics import (
-    r2_score,
-    mean_squared_error,
     mean_absolute_error,
-    accuracy_score,
+    r2_score,
 )
+from torch import nn
+from transformers import get_cosine_schedule_with_warmup
+
 from ...constants import DEFAULT_DESC2MOF_FEATURE_NAME
-from .dataset import PAD_TOKEN, SEP_TOKEN, MOF_ENCODE_DICT, MOF_DECODE_DICT
+from .dataset import MOF_ENCODE_DICT, PAD_TOKEN
 
 
 class MOF2Desc(pl.LightningModule):
@@ -121,8 +117,8 @@ class MOF2Desc(pl.LightningModule):
         )
 
         feature_name_dir = self.config.get("feature_name_dir", DEFAULT_DESC2MOF_FEATURE_NAME)
-        with open(feature_name_dir, "r") as g:
-            feature_names = [line.strip() for line in g.readlines()]
+        with open(feature_name_dir) as g:
+            feature_names = [line.strip() for line in g]
         r2_raw = r2_score(y_true_origin, y_pred_origin, multioutput="raw_values")
         mae_raw = mean_absolute_error(
             y_true_origin, y_pred_origin, multioutput="raw_values"

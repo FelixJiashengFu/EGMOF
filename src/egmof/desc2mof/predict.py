@@ -1,13 +1,14 @@
-import os
-import sys
-import yaml
-import torch
 import argparse
+import sys
+
+import lightning as pl
 import numpy as np
 import pandas as pd
-from glob import glob
-from tqdm.auto import tqdm
+import torch
+import yaml
+from lightning import Trainer
 from torch.utils.data import DataLoader
+
 from ..constants import (
     DEFAULT_DESC2MOF_FEATURE_NAME,
     DEFAULT_DESC2MOF_MEAN,
@@ -15,9 +16,6 @@ from ..constants import (
 )
 from .dataset import MOFGenDataset, Scaler
 from .model import Desc2MOF
-from lightning import Trainer
-import lightning as pl
-
 
 torch.multiprocessing.set_sharing_strategy("file_system")
 
@@ -33,7 +31,7 @@ if __name__ == "__main__":
 
     args = parser.parse_args()
 
-    with open(args.config, "r") as file:
+    with open(args.config) as file:
         config = yaml.safe_load(file)
 
     pl.seed_everything(config["seed"])
@@ -83,8 +81,8 @@ if __name__ == "__main__":
 
     # scaler
     feature_name_dir = config.get("feature_name_dir", DEFAULT_DESC2MOF_FEATURE_NAME)
-    with open(feature_name_dir, "r") as g:
-        feature_names = [line.strip() for line in g.readlines()]
+    with open(feature_name_dir) as g:
+        feature_names = [line.strip() for line in g]
 
     mean = pd.read_csv(config.get("mean_dir", DEFAULT_DESC2MOF_MEAN))[feature_names]
     std = pd.read_csv(config.get("std_dir", DEFAULT_DESC2MOF_STD))[feature_names]

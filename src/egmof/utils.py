@@ -11,7 +11,10 @@ import yaml
 from tqdm.auto import tqdm
 
 from . import __root_dir__
-from .constants import DEFAULT_DESC2MOF_CKPT, DEFAULT_DESC2MOF_FEATURE_NAME, DEFAULT_MOF2DESC_CKPT
+from .constants import (
+    DEFAULT_DESC2MOF_CKPT,
+    DEFAULT_MOF2DESC_CKPT,
+)
 from .desc2mof import Scaler
 
 ZENODO_RECORD = "https://zenodo.org/records/19362907"
@@ -107,8 +110,8 @@ def load_feature_names(feature_name_path: str | Path) -> list[str]:
     Returns:
         List of feature names
     """
-    with open(feature_name_path, "r") as f:
-        return [line.strip() for line in f.readlines()]
+    with open(feature_name_path) as f:
+        return [line.strip() for line in f]
 
 
 def load_config(config_path: str | Path) -> dict:
@@ -122,7 +125,7 @@ def load_config(config_path: str | Path) -> dict:
     """
     import yaml
 
-    with open(config_path, "r") as f:
+    with open(config_path) as f:
         return yaml.safe_load(f)
 
 
@@ -132,10 +135,10 @@ def _load_sk_scaler(config_path: str | Path) -> tuple[Scaler | None, list[float]
     if path.endswith(".json"):
         import json
 
-        with open(path, "r") as f:
+        with open(path) as f:
             yaml_data = json.load(f)
     elif path.endswith((".yaml", ".yml")):
-        with open(path, "r") as f:
+        with open(path) as f:
             yaml_data = yaml.safe_load(f)
     else:
         raise ValueError(f"Unsupported config format: {path}")

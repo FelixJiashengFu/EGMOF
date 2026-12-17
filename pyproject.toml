@@ -25,6 +25,7 @@ dependencies = [
     "timm>=1.0.25",
     "transformers>=4.30.0",
     "torch>=2.10.0",
+    "torchvision",
     "tqdm>=4.67.3",
     "wandb>=0.25.1",
 ]
@@ -55,7 +56,68 @@ where = ["src"]
 [dependency-groups]
 dev = [
     "ipykernel>=7.2.0",
+    "mypy>=1.15.0",
+    "pytest>=8.0.0",
+    "ruff>=0.15.0",
 ]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[tool.uv.sources]
+torch = { index = "pytorch-cpu" }
+torchvision = { index = "pytorch-cpu" }
+
+[tool.ruff]
+target-version = "py312"
+
+[tool.ruff.lint]
+select = [
+    "E4",
+    "E7",
+    "E9",
+    "F",
+    "I",
+    "UP",
+    "BLE",
+    "C4",
+    "FURB",
+    "N999",
+    "PLR0402",
+    "PLR1730",
+    "PLW1510",
+    "PYI",
+    "RET501",
+    "RUF",
+    "SIM401",
+]
+
+[tool.ruff.lint.per-file-ignores]
+# Preserve public module name `egmof.builder.build_MOFs` for backwards compatibility.
+"src/egmof/builder/build_MOFs.py" = ["N999"]
+# Stubs optional chemistry dependencies in sys.modules before importing `egmof`.
+"tests/test_research_features.py" = ["E402"]
+
+[tool.mypy]
+python_version = "3.12"
+mypy_path = "src"
+ignore_missing_imports = true
+check_untyped_defs = true
+warn_unused_ignores = true
+warn_redundant_casts = true
+
+# Gradual typing: allow legacy research subpackages to opt in module-by-module.
+[[tool.mypy.overrides]]
+module = [
+    "egmof.desc2mof.*",
+    "egmof.mof2desc.*",
+    "egmof.prop2desc.*",
+    "egmof.builder.*",
+    "egmof.descriptors.*",
+]
+ignore_errors = true
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]

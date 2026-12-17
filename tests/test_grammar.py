@@ -27,7 +27,7 @@ def recipe(topology: str, *bbs: str) -> list[int]:
 
 
 def test_pcu_recipe_is_valid_and_named():
-    seq = recipe("pcu", "N101", "E1") + [EOS_TOKEN, PAD_TOKEN]
+    seq = [*recipe("pcu", "N101", "E1"), EOS_TOKEN, PAD_TOKEN]
     ok, _ = is_valid([seq], SEP_TOKEN)
     assert ok.tolist() == [True]
     # E1 is spelled as SELFIES in the token stream but decoded back to its library name.
@@ -38,8 +38,8 @@ def test_pcu_recipe_is_valid_and_named():
     "seq, reason",
     [
         ([EOS_TOKEN], "Not sequence"),
-        (recipe("pcu", "N101") + [EOS_TOKEN], "Segment count mismatch"),
-        ([E["N101"]] + recipe("pcu", "N101", "E1")[1:], "Invalid Topology ID"),
+        ([*recipe("pcu", "N101"), EOS_TOKEN], "Segment count mismatch"),
+        ([E["N101"], *recipe("pcu", "N101", "E1")[1:]], "Invalid Topology ID"),
         (recipe("pcu", "E0", "N101"), "CN mismatch"),
     ],
 )
@@ -52,7 +52,7 @@ def test_rejections_and_reasons(seq, reason):
 def test_cn_tokens_are_ignored_and_empty_segments_dropped():
     seq = recipe("pcu", "N101", "E1")
     relabelled = [E["[CN_2]"] if t in range(E["[CN_2]"], E["[CN_24]"] + 1) else t for t in seq]
-    doubled = seq[:3] + [SEP_TOKEN] + seq[3:]
+    doubled = [*seq[:3], SEP_TOKEN, *seq[3:]]
     ok, _ = is_valid([relabelled, doubled], SEP_TOKEN)
     assert ok.tolist() == [True, True]
 

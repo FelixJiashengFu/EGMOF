@@ -1,16 +1,16 @@
 from __future__ import annotations
 
-from pickle import UnpicklingError
-from typing import Any, Dict, List, Literal, Optional
-
-from tqdm import tqdm
 from pathlib import Path
-from omegaconf import OmegaConf
+from pickle import UnpicklingError
+from typing import Any, Literal
+
 import torch
-import torch.nn as nn
 import torch.nn.functional as F
 from einops import repeat
 from lightning.pytorch import LightningModule
+from omegaconf import OmegaConf
+from torch import nn
+from tqdm import tqdm
 
 from .scheduler import BetaScheduler
 from .unet import Unet1D
@@ -26,13 +26,13 @@ class Prop2Desc(LightningModule):
         timestep: int,
         lr: float,
         dim: int,
-        dim_mults: List[int],
-        condition: Literal["numeric", "binary", "class", None] = "numeric",
-        out_channels: Optional[int] = None,
+        dim_mults: list[int],
+        condition: Literal["numeric", "binary", "class"] | None = "numeric",
+        out_channels: int | None = None,
         num_classes: int = 0,
         cond_dim: int = 0,
         scaler_mode: Literal["minmax", "standard"] = "standard",
-        scaler_value: Optional[Dict[str, Any]] = None,
+        scaler_value: dict[str, Any] | None = None,
     ) -> None:
         super().__init__()
         self.save_hyperparameters()
@@ -50,7 +50,7 @@ class Prop2Desc(LightningModule):
         if self.condition == "class":
             if self.num_classes <= 0 or self.cond_dim <= 0:
                 raise ValueError("For condition='class', `num_classes` and `cond_dim` must be > 0.")
-            self.cond_embedding: Optional[nn.Embedding] = nn.Embedding(self.num_classes, self.cond_dim)
+            self.cond_embedding: nn.Embedding | None = nn.Embedding(self.num_classes, self.cond_dim)
         else:
             self.cond_embedding = None
 
@@ -62,13 +62,13 @@ class Prop2Desc(LightningModule):
         )
         self.scheduler = BetaScheduler(timestep=self.timestep)
 
-        self.scaler: Optional[Scaler]
+        self.scaler: Scaler | None
         if scaler_value is None:
             self.scaler = None
         else:
             self.scaler = Scaler(mode=scaler_mode, **scaler_value)
 
-    def encode(self, desc: torch.Tensor, target: Optional[torch.Tensor] = None):
+    def encode(self, desc: torch.Tensor, target: torch.Tensor | None = None):
         """Scale descriptor (and optional target) if a scaler is configured."""
         if self.scaler is None:
             return (desc, target) if target is not None else desc
@@ -123,7 +123,7 @@ class Prop2Desc(LightningModule):
                 )
         elif len(cond.shape) == 2 and self.condition in ["numeric", "binary"]:
             cond = repeat(cond, "b c -> b c d", d=dim)
-        elif len(cond.shape) == 2 and self.condition in ["class"]:
+        elif len(cond.shape) == 2 and self.condition == "class":
             if self.cond_embedding is None:
                 raise RuntimeError("cond_embedding is not initialized for condition='class'.")
             cond = self.cond_embedding(cond)
@@ -134,13 +134,13 @@ class Prop2Desc(LightningModule):
 
         return torch.concat([x_t, cond], dim=1)
 
-    def forward(self, x_t: torch.Tensor, batched_t: torch.Tensor, cond: Optional[torch.Tensor] = None) -> torch.Tensor:
+    def forward(self, x_t: torch.Tensor, batched_t: torch.Tensor, cond: torch.Tensor | None = None) -> torch.Tensor:
         """Predict noise given noised descriptors and timesteps."""
         if self.condition:
             x_t = self.get_cond_batch(x_t, cond)
         return self.model(x_t, batched_t)
 
-    def diffusion_loss(self, desc: torch.Tensor, cond: Optional[torch.Tensor] = None) -> torch.Tensor:
+    def diffusion_loss(self, desc: torch.Tensor, cond: torch.Tensor | None = None) -> torch.Tensor:
         """Compute MSE loss between predicted noise and injected noise."""
         desc = self.parse_descriptor(desc)
         B, *_ = desc.shape
@@ -157,7 +157,7 @@ class Prop2Desc(LightningModule):
         num_samples: int = 8,
         target: Any = None,
         return_trajectory: bool = False,
-        latent: Optional[torch.Tensor] = None,
+        latent: torch.Tensor | None = None,
     ) -> torch.Tensor:
         """Generate descriptors by running reverse diffusion."""
         if num_samples <= 0:

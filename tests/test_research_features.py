@@ -16,9 +16,9 @@ def _stub_if_missing(root_pkg: str, submodules: list[str]) -> None:
         stub = types.ModuleType(mod_name)
         stub.__path__ = []
         if mod_name == "pymatgen.io.cif":
-            stub.CifParser = object
+            setattr(stub, "CifParser", object)
         elif mod_name == "molSimplify.Informatics.MOF.MOF_descriptors":
-            stub.get_MOF_descriptors = lambda *a, **kw: None
+            setattr(stub, "get_MOF_descriptors", lambda *a, **kw: None)
         sys.modules[mod_name] = stub
     for mod_name in submodules:
         if "." in mod_name:
@@ -126,7 +126,7 @@ def _build_valid_acs_sequence(seq_len: int = 16) -> tuple[list[int], int, int, i
 
 
 def test_train_sk_model_end_to_end(tmp_path: Path):
-    with open(DESCRIPTOR_JSON, "r") as f:
+    with open(DESCRIPTOR_JSON) as f:
         descriptor_names = json.load(f)
     assert len(descriptor_names) == 183
 
@@ -169,7 +169,7 @@ def test_train_sk_model_end_to_end(tmp_path: Path):
     assert result["metrics"]["test"]["r2"] > 0.5
 
     # Verify saved YAML preserves existing keys and loads cleanly via _load_sk_scaler
-    with open(config_path, "r") as f:
+    with open(config_path) as f:
         saved_yaml = yaml.safe_load(f)
     assert saved_yaml["existing_key"] == "keep_me"
     assert len(saved_yaml["feature_importances"]) == 183
@@ -191,7 +191,7 @@ def test_train_sk_model_end_to_end(tmp_path: Path):
 
 
 def test_train_sk_model_minmax_scaler(tmp_path: Path):
-    with open(DESCRIPTOR_JSON, "r") as f:
+    with open(DESCRIPTOR_JSON) as f:
         descriptor_names = json.load(f)
 
     train_csv = tmp_path / "train_minmax.csv"
@@ -241,14 +241,14 @@ def test_cal_combination_loss_zero_and_differentiable():
 
 def test_desc2mof_training_step_with_and_without_alpha():
     seq, _, _, _ = _build_valid_acs_sequence(seq_len=16)
-    inp = [SOS_TOKEN] + seq[:-1]
+    inp = [SOS_TOKEN, *seq[:-1]]
     desc = torch.randn(2, 183, 1)
     target_input = torch.tensor([inp, inp], dtype=torch.long)
     target_output = torch.tensor([seq, seq], dtype=torch.long)
 
     logged_alpha = []
     model_with_alpha = Desc2MOF(_make_desc2mof_config(alpha=0.25))
-    model_with_alpha.log = lambda name, val, **kwargs: logged_alpha.append(name)
+    setattr(model_with_alpha, "log", lambda name, val, **kwargs: logged_alpha.append(name))
     loss_alpha = model_with_alpha.training_step((desc, target_input, target_output), 0)
     assert loss_alpha.requires_grad
     assert torch.isfinite(loss_alpha)
@@ -256,7 +256,7 @@ def test_desc2mof_training_step_with_and_without_alpha():
 
     logged_no_alpha = []
     model_no_alpha = Desc2MOF(_make_desc2mof_config(alpha=0.0))
-    model_no_alpha.log = lambda name, val, **kwargs: logged_no_alpha.append(name)
+    setattr(model_no_alpha, "log", lambda name, val, **kwargs: logged_no_alpha.append(name))
     loss_no_alpha = model_no_alpha.training_step((desc, target_input, target_output), 0)
     assert loss_no_alpha.requires_grad
     assert "train_loss" in logged_no_alpha
@@ -340,10 +340,11 @@ def test_standalone_cal_combination_loss_and_config_train(tmp_path: Path):
     loss = cal_combination_loss(invalid_logits, target_output)
     assert loss.item() > 0.9
     loss.backward()
+    assert invalid_logits.grad is not None
     assert invalid_logits.grad.abs().sum().item() > 0.0
 
     # Config-driven EGMOF.train_sk_model with explicit kwarg override
-    with open(DESCRIPTOR_JSON, "r") as f:
+    with open(DESCRIPTOR_JSON) as f:
         descriptor_names = json.load(f)
     train_csv = tmp_path / "train.csv"
     _make_synthetic_descriptor_csv(train_csv, 30, seed=11, descriptor_names=descriptor_names)

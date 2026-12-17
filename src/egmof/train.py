@@ -1,16 +1,18 @@
 import os
 from pathlib import Path
+
+import lightning.pytorch as pl
 import numpy as np
 import pandas as pd
-from torch.utils.data import DataLoader
 from lightning.pytorch import Trainer, seed_everything
-import lightning.pytorch as pl
+from torch.utils.data import DataLoader
 
-from .desc2mof import Scaler, Desc2MOF as Desc2MOFModel
+from .constants import DEFAULT_DESC2MOF_FEATURE_NAME
+from .desc2mof import Desc2MOF as Desc2MOFModel
+from .desc2mof import Scaler
+from .desc2mof.dataset import CSVDataset as Desc2MOFCSVDataset
 from .mof2desc import MOF2Desc as MOF2DescModel
 from .mof2desc.model.dataset import CSVDataset as MOF2DescCSVDataset
-from .desc2mof.dataset import CSVDataset as Desc2MOFCSVDataset
-from .constants import DEFAULT_DESC2MOF_FEATURE_NAME
 
 
 def create_desc2mof_dataloaders(
@@ -174,7 +176,7 @@ def train_desc2mof(
     """
     seed_everything(config.get("seed", 42), workers=True)
 
-    train_loader, val_loader, test_loader = create_desc2mof_dataloaders(
+    train_loader, val_loader, _test_loader = create_desc2mof_dataloaders(
         config, scaler, train_dir, val_dir, test_dir
     )
 
@@ -191,7 +193,7 @@ def train_desc2mof(
     callbacks = [checkpoint_callback, lr_callback]
 
     os.makedirs(log_dir, exist_ok=True)
-    logger = pl.loggers.TensorBoardLogger(log_dir, name=f"desc2mof")
+    logger = pl.loggers.TensorBoardLogger(log_dir, name="desc2mof")
 
     num_devices = devices if isinstance(devices, int) else len(devices)
     num_nodes = config.get("num_nodes", 1)
@@ -246,7 +248,7 @@ def train_mof2desc(
     """
     seed_everything(config.get("seed", 42), workers=True)
 
-    train_loader, valid_loader, test_loader = create_mof2desc_dataloaders(
+    train_loader, valid_loader, _test_loader = create_mof2desc_dataloaders(
         config, scaler, train_dir, valid_dir, test_dir
     )
 
@@ -263,7 +265,7 @@ def train_mof2desc(
     callbacks = [checkpoint_callback, lr_callback]
 
     os.makedirs(log_dir, exist_ok=True)
-    logger = pl.loggers.TensorBoardLogger(log_dir, name=f"mof2desc")
+    logger = pl.loggers.TensorBoardLogger(log_dir, name="mof2desc")
 
     num_devices = devices if isinstance(devices, int) else len(devices)
     num_nodes = config.get("num_nodes", 1)
@@ -344,6 +346,7 @@ def train_sk_model(
         ``metrics``, ``model_path``, and ``config_path``.
     """
     import json
+
     import joblib
     import yaml
     from sklearn.ensemble import RandomForestRegressor
@@ -353,7 +356,7 @@ def train_sk_model(
     else:
         descriptor_names_path = Path(descriptor_names_path)
 
-    with open(descriptor_names_path, "r") as f:
+    with open(descriptor_names_path) as f:
         descriptor_names: list[str] = json.load(f)
 
     train_df = pd.read_csv(train_data_path)
@@ -422,7 +425,7 @@ def train_sk_model(
         save_config_path.parent.mkdir(parents=True, exist_ok=True)
         cfg: dict = {}
         if save_config_path.exists():
-            with open(save_config_path, "r") as f:
+            with open(save_config_path) as f:
                 loaded = yaml.safe_load(f)
                 if isinstance(loaded, dict):
                     cfg = loaded

@@ -68,7 +68,9 @@ def test_scaler_standard_and_minmax_roundtrip() -> None:
 
 
 def _make_synthetic_df(n_rows: int = 3) -> pd.DataFrame:
-    data = {name: np.linspace(0.1, 1.0, n_rows) + i * 0.01 for i, name in enumerate(DESCRIPTOR_NAME)}
+    data: dict[str, object] = {
+        name: np.linspace(0.1, 1.0, n_rows) + i * 0.01 for i, name in enumerate(DESCRIPTOR_NAME)
+    }
     data["filename"] = [f"mof_{i}" for i in range(n_rows)]
     data["target"] = [float(i) for i in range(n_rows)]
     return pd.DataFrame(data)

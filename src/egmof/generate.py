@@ -109,9 +109,8 @@ def run_mof2desc_and_select(
     feature_names: list[str] | None = None,
 ):
     """Run mof2desc, compute wmse, and select best MOFs."""
-    from .desc2mof import SEP_TOKEN
+    from .desc2mof import SEP_TOKEN, decode_token2mof
     from .mof2desc import Desc2MOFOutputDataset
-    from .desc2mof import decode_token2mof
 
     model = model.to(device)
     model.eval()

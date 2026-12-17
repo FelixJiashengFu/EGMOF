@@ -1,23 +1,23 @@
 import re
-import torch
-import pickle
-import pandas as pd
-import numpy as np
 from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import torch
+from sklearn.preprocessing import StandardScaler
 from torch.utils.data import Dataset
+
 from egmof.desc2mof import (
+    EOS_TOKEN,
+    MOF_DECODE_DICT,
+    MOF_ENCODE_DICT,
     PAD_TOKEN,
     SEP_TOKEN,
     SOS_TOKEN,
-    EOS_TOKEN,
-    MOF_ENCODE_DICT,
-    MOF_DECODE_DICT,
-    bb_cn_dict,
-    bb2selfies,
-    selfies2bb,
     __desc2mof_dir__,
+    bb2selfies,
+    bb_cn_dict,
 )
-from sklearn.preprocessing import StandardScaler
 
 
 class Scaler:
@@ -60,8 +60,8 @@ class CSVDataset(Dataset):
         self.data = pd.read_csv(direc)
         if feature_name_dir is None:
             feature_name_dir = f'{__desc2mof_dir__}/data/feature_name.txt'
-        with open(feature_name_dir, 'r') as g:
-            self.feature_names = [line.strip() for line in g.readlines()]
+        with open(feature_name_dir) as g:
+            self.feature_names = [line.strip() for line in g]
         self.encode_dict = MOF_ENCODE_DICT
         self.decode_dict = MOF_DECODE_DICT
         self.bb_cn_dict = bb_cn_dict

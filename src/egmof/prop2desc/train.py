@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import argparse
 from pathlib import Path
-from typing import Any, Type, Optional
+from typing import Any
 
 from lightning.pytorch import Trainer, seed_everything
 from lightning.pytorch.callbacks import LearningRateMonitor, ModelCheckpoint
@@ -13,11 +13,10 @@ from egmof.data import Datamodule
 from egmof.data.dataset import CSVDataset, JsonSplitDataset, TextSplitDataset
 from egmof.descriptors.get_all_descriptors import get_all_descriptors
 
-from .model import Prop2Desc
 from ..constants import DEFAULT_PROP2DESC_CONFIG
+from .model import Prop2Desc
 
-
-DatasetType = Type[CSVDataset | TextSplitDataset | JsonSplitDataset]
+DatasetType = type[CSVDataset | TextSplitDataset | JsonSplitDataset]
 
 
 def _dataset_cls_from_name(name: str) -> DatasetType:
@@ -50,7 +49,7 @@ def _ensure_total_csv(data_path: str | Path) -> None:
     )
 
 
-def _build_datamodule(cfg: Any, data_path: Optional[str | Path], task: Optional[str | None]) -> Datamodule:
+def _build_datamodule(cfg: Any, data_path: str | Path | None, task: str | None) -> Datamodule:
     dm_cfg = cfg.datamodule
     dataset_cls_name = (dm_cfg.get("dataset_cls") or "json").lower()
     dataset_cls = _dataset_cls_from_name(dataset_cls_name)

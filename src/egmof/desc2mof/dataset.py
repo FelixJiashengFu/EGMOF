@@ -1,17 +1,15 @@
-import re
-import json
-import torch
 import pickle
-import pandas as pd
-import numpy as np
+import re
 from pathlib import Path
-from torch.utils.data import Dataset
-from . import __desc2mof_dir__
-from ..constants import DEFAULT_DESC2MOF_FEATURE_NAME
+
+import numpy as np
+import pandas as pd
+import torch
 from sklearn.preprocessing import StandardScaler
-from collections import defaultdict
+from torch.utils.data import Dataset
 
-
+from ..constants import DEFAULT_DESC2MOF_FEATURE_NAME
+from . import __desc2mof_dir__
 
 
 class CSVDataset(Dataset):
@@ -37,8 +35,8 @@ class CSVDataset(Dataset):
             raise ValueError(f'{direc} does not exists.')
         self.data = pd.read_csv(direc)
 
-        with open(feature_name_dir, 'r') as g:
-            self.feature_names = [line.strip() for line in g.readlines()]
+        with open(feature_name_dir) as g:
+            self.feature_names = [line.strip() for line in g]
             
         self.max_len = max_len
 
@@ -123,14 +121,14 @@ class CSVDataset(Dataset):
            
         
             # Input: <sos> + seq, then pad/truncate
-            inp = [self.sos_token] + seq
+            inp = [self.sos_token, *seq]
             inp = inp[:max_len]
             if len(inp) < max_len:
                 inp += [self.pad_token] * (max_len - len(inp))            
 
             
             # Output: seq + <eos>, then pad/truncate
-            out = seq + [self.eos_token]
+            out = [*seq, self.eos_token]
             out = out[:max_len]
             if len(out) < max_len:
                 out += [self.pad_token] * (max_len - len(out))
@@ -188,8 +186,8 @@ class MOFGenDataset(Dataset):
         else:
             raise TypeError("`direc` must be a file path or a pandas DataFrame.")
 
-        with open(feature_name_dir, 'r') as g:
-            self.feature_names = [line.strip() for line in g.readlines()]
+        with open(feature_name_dir) as g:
+            self.feature_names = [line.strip() for line in g]
             
         self.max_len = max_len
 
@@ -306,7 +304,7 @@ def make_decode_dict(topo_node_edge_dict, PAD_TOKEN, SOS_TOKEN, EOS_TOKEN, SEP_T
     return decode_dict
 
 
-class Scaler(object):
+class Scaler:
     """
     A utility class for feature scaling (standardization), handling numpy arrays and PyTorch tensors.
     """
@@ -387,7 +385,7 @@ MOF_DECODE_DICT = make_decode_dict(MOF_ENCODE_DICT, PAD_TOKEN, SOS_TOKEN, EOS_TO
 
 # 5. CN -> available tokens 
 
-with open(f'{__desc2mof_dir__}/data/cn.txt', 'r') as g:
+with open(f'{__desc2mof_dir__}/data/cn.txt') as g:
     cn_list = g.read().strip().split()
 
 # CN_MBB_NAME_DICT, CN_MBB_NUM_DICT = defaultdict(list), defaultdict(list)
@@ -442,7 +440,7 @@ with open(f'{__desc2mof_dir__}/data/cn.txt', 'r') as g:
 #         bb_cn_reverse_dict[cn].append(MOF_ENCODE_DICT[bb])
 
 
-with open(f'{__desc2mof_dir__}/data/cn.txt', 'r') as g:
+with open(f'{__desc2mof_dir__}/data/cn.txt') as g:
     CN_LIST = g.read().strip().split()
 
 CN_IDS = [MOF_ENCODE_DICT[cn] for cn in CN_LIST]

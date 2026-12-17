@@ -1,11 +1,12 @@
-import os
-import sys
-import math
-import shutil
-import selfies
 import argparse
+import math
+import os
+import shutil
 import subprocess
+import sys
 from pathlib import Path
+
+import selfies
 from rdkit import Chem
 from rdkit.Chem import AllChem
 from rdkit.Geometry import Point3D
@@ -210,7 +211,8 @@ def run_xtb_tight(
         cwd=run_dir,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
-        text=True
+        text=True,
+        check=False,
     )
 
     out_path = os.path.join(run_dir, "xtb.out")
@@ -424,7 +426,7 @@ def decode_selfies_to_xyz_opt(
     # placeholder 복원 (H → X)
     mol = restore_X(mol, placeholder_idxs)
 
-    # Adjust X–neighbor distance to a fixed bond length (Å)
+    # Adjust X-neighbor distance to a fixed bond length (Å)
     set_dummy_X_bond_length(mol, placeholder_idxs, target_len=0.75, confId=cid)
 
     # 결과 저장
@@ -500,6 +502,6 @@ if __name__ == "__main__":
         elif args.engine == "uff":
             print(f"UFF Energy: {output.get('uff_energy', 0):.4f} kcal/mol")
 
-    except Exception as e:
+    except (OSError, RuntimeError, ValueError, KeyError, TypeError) as e:
         print(f"\nError: {e}")
         sys.exit(1)

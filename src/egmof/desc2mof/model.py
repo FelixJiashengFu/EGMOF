@@ -1,24 +1,24 @@
-import os
-import numpy as np
 import math
-import torch
-import torch.nn as nn
-import pandas as pd
-import torch.optim as optim
-import torch.nn.functional as F
+
 import lightning as pl
+import numpy as np
+import pandas as pd
+import torch
+import torch.nn.functional as F
+from torch import nn
 from transformers import get_cosine_schedule_with_warmup
+
 from . import __desc2mof_dir__
-from .utils import decode_token2mof, is_valid, topo_cn_dict, bb_cn_dict
 from .dataset import (
-    MOF_ENCODE_DICT,
-    MOF_DECODE_DICT,
-    SOS_TOKEN,
+    CN_IDS,
     EOS_TOKEN,
+    MOF_DECODE_DICT,
+    MOF_ENCODE_DICT,
     PAD_TOKEN,
     SEP_TOKEN,
-    CN_IDS,
+    SOS_TOKEN,
 )
+from .utils import bb_cn_dict, decode_token2mof, is_valid, topo_cn_dict
 
 
 def _build_combination_mask_metadata(
@@ -550,7 +550,7 @@ class Desc2MOF(pl.LightningModule):
                 preds_top1, target_output, self.node_cn_ids
             )
         )
-        edge_all_correct_top1, edge_all_total_top1 = (
+        edge_all_correct_top1, _edge_all_total_top1 = (
             self._block_all_correct_total_from_preds(
                 preds_top1, target_output, self.edge_cn_ids
             )
@@ -559,7 +559,7 @@ class Desc2MOF(pl.LightningModule):
         # --------------------------
         # Top5 accuracy (token-level + block-level)
         # --------------------------
-        tok_acc_top5, seq_all_top5, correct_top5, mask_top5 = topk_token_metrics(
+        _tok_acc_top5, _seq_all_top5, correct_top5, _mask_top5 = topk_token_metrics(
             logits, target_output, self.pad_token, k=5
         )
         # NOTE: topk_token_metrics may return a mask; use it for consistency
@@ -580,7 +580,7 @@ class Desc2MOF(pl.LightningModule):
                 correct_top5, target_output, self.node_cn_ids
             )
         )
-        edge_all_correct_top5, edge_all_total_top5 = (
+        edge_all_correct_top5, _edge_all_total_top5 = (
             self._block_all_correct_total_from_correct_matrix(
                 correct_top5, target_output, self.edge_cn_ids
             )
@@ -899,7 +899,6 @@ class Desc2MOF(pl.LightningModule):
 
     def predict_step(self, batch, batch_idx):
         desc, desc_origin = batch
-        batch_size = desc.shape[0]
 
         # Autoregressive accuracy
         pred = self.generate(desc, temperature=self.temperature)  # [B, T]
@@ -933,19 +932,18 @@ class Desc2MOF(pl.LightningModule):
                 "feature_name_dir",
                 f"{__desc2mof_dir__}/../desc2mof/data/feature_name.txt",
             )
-            with open(feature_name_dir, "r") as g:
-                feature_names = [line.strip() for line in g.readlines()]
+            with open(feature_name_dir) as g:
+                feature_names = [line.strip() for line in g]
 
             exp_name = self.config.get("exp_name", "pred")
             mof_names = decode_token2mof(all_output)
-            valid_mask, log_list = is_valid(all_output, SEP_TOKEN_ID=SEP_TOKEN)
+            valid_mask, _log_list = is_valid(all_output, SEP_TOKEN_ID=SEP_TOKEN)
 
-            final_preds = all_output[valid_mask]
             final_mof = mof_names[valid_mask].reshape(-1, 1)
             final_descs = all_input[valid_mask].reshape(-1, self.desc_dim)
 
             final_outputs = np.concatenate([final_descs, final_mof], axis=1)
-            final_df = pd.DataFrame(final_outputs, columns=feature_names + ["filename"])
+            final_df = pd.DataFrame(final_outputs, columns=[*feature_names, "filename"])
             final_df.to_csv(f"{exp_name}_valid_pred_mof.csv", index=None)
 
             # Clear memory
@@ -1127,7 +1125,7 @@ class Desc2MOF(pl.LightningModule):
         edge_all_correct: float  (맞춘 edge 세그먼트 개수 = edge1_correct + edge2_correct)
         edge_all_total:   float  (존재하는 edge 세그먼트 개수 = edge1_total + edge2_total)
         """
-        B, T = tgt_ids.shape
+        B, _T = tgt_ids.shape
         edge_all_correct = 0.0
         edge_all_total = 0.0
 
@@ -1170,7 +1168,7 @@ class Desc2MOF(pl.LightningModule):
         tgt_ids: [B, T]
         returns: (edge_all_correct, edge_all_total)
         """
-        B, T = tgt_ids.shape
+        B, _T = tgt_ids.shape
         edge_all_correct = 0.0
         edge_all_total = 0.0
 
@@ -1822,7 +1820,7 @@ class Decoder(nn.Module):
                 cand_scores_select = cand_scores_raw
 
             cand_scores_select_flat = cand_scores_select.view(Bmem, -1)  # (B, beam*V)
-            topk_select, topk_idx = torch.topk(
+            _topk_select, topk_idx = torch.topk(
                 cand_scores_select_flat, beam_width, dim=-1
             )
 
@@ -1881,7 +1879,7 @@ class Decoder(nn.Module):
         if cur_len < max_token_len:
             pad_len = max_token_len - cur_len
             pad_tensor = torch.full(
-                final_seqs.shape[:-1] + (pad_len,),
+                (*final_seqs.shape[:-1], pad_len),
                 self.pad_token,
                 dtype=torch.long,
                 device=device,
@@ -1910,8 +1908,11 @@ class Decoder(nn.Module):
         temperature: float = 1.0,
         max_token_len: int = 512,
         max_blocks: int = 4,
+        max_selfies_len: int | None = None,
     ):
         self.eval()
+        if max_selfies_len is None:
+            max_selfies_len = max_token_len
         device = desc.device
         B = desc.size(0)
         V = self.total_vocab_size
@@ -2170,8 +2171,7 @@ class Decoder(nn.Module):
                 # <<< CHANGED >>> 여기서도 PAD는 어쩔 수 없이 맞추되,
                 #                마지막 유효 토큰 로직이 있으니 seqs[:,:,-1]에 의존하지 않음.
                 maxL = max(flat.size(1), new_sub.size(1))
-                if maxL > max_token_len - 1:
-                    maxL = max_token_len - 1
+                maxL = min(maxL, max_token_len - 1)
 
                 # pad flat
                 if flat.size(1) < maxL:
@@ -2243,7 +2243,7 @@ class Decoder(nn.Module):
             pad_len = max_token_len - current_len
             # final_seqs의 앞쪽 차원(Batch, Beam)은 그대로 두고, 마지막 차원만 pad_len으로 생성
             pad_tensor = torch.full(
-                final_seqs.shape[:-1] + (pad_len,),
+                (*final_seqs.shape[:-1], pad_len),
                 self.pad_token,
                 dtype=torch.long,
                 device=device,

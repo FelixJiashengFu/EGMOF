@@ -12,10 +12,8 @@ import pickle
 from pathlib import Path
 
 import selfies
-from rdkit import Chem
-from rdkit import RDLogger
+from rdkit import Chem, RDLogger
 from rdkit.Chem import rdmolops
-from egmof.desc2mof import __desc2mof_dir__
 
 # Suppress RDKit warnings
 RDLogger.DisableLog("rdApp.*")
@@ -24,6 +22,7 @@ RDLogger.DisableLog("rdApp.*")
 def _find_pormake_bb_dir() -> Path | None:
     try:
         import importlib.util
+
         import pormake as pm
     except ImportError:
         return None
@@ -183,18 +182,18 @@ def read_extended_xyz(path: str) -> tuple[list[str], list[tuple[int, int, str]]]
         bonds: list of (i, j, bond_type_char)
     """
     with open(path) as f:
-        lines = [l.strip() for l in f if l.strip()]
+        lines = [line.strip() for line in f if line.strip()]
 
     n_atoms = int(lines[0])
 
     atom_lines = lines[2 : 2 + n_atoms]
     bond_lines = lines[2 + n_atoms :]
 
-    atoms = [l.split()[0] for l in atom_lines]
+    atoms = [line.split()[0] for line in atom_lines]
 
     bonds = []
-    for l in bond_lines:
-        i, j, b = l.split()
+    for line in bond_lines:
+        i, j, b = line.split()
         bonds.append((int(i), int(j), b))
 
     return atoms, bonds
@@ -300,7 +299,7 @@ def preprocess_building_blocks(
 
             selfies2bb[selfies_str] = bb_id
             bb2selfies[bb_id] = selfies_str
-        except Exception as e:
+        except (OSError, RuntimeError, ValueError, KeyError, TypeError, IndexError) as e:
             failed.append((fname, str(e)))
 
     failed_bb_list = [bb[:-4] for bb, err in failed]

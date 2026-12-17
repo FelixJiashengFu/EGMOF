@@ -2,33 +2,12 @@ from __future__ import annotations
 
 from pathlib import Path
 from pickle import UnpicklingError
-from typing import List, Literal, Optional, Union
+from typing import Any, Literal
 
 # import joblib
 import numpy as np
 import pandas as pd
 import yaml
-
-
-from .utils import (
-    ZENODO_RECORD,
-    _require_ckpt,
-    download_desc2mof,
-    download_mof2desc,
-    download_prop2desc,
-    download_rf,
-    download_all,
-)
-
-from .prop2desc import (
-    Prop2Desc,
-    run_train_prop2desc,
-)
-
-from .desc2mof import (
-    Desc2MOF as Desc2MOFModel,
-    Scaler,
-)
 
 from .constants import (
     DEFAULT_DESC2MOF_CKPT,
@@ -39,12 +18,23 @@ from .constants import (
     DEFAULT_MOF2DESC_CKPT,
     DEFAULT_MOF2DESC_CONFIG,
 )
-
-from .data import Datamodule
-from .data.dataset import CSVDataset, TextSplitDataset, JsonSplitDataset
-from .train import train_desc2mof, train_mof2desc, train_sk_model as _train_sk_model
-from .utils import create_scaler, load_feature_names, load_config, _load_sk_scaler
+from .desc2mof import Desc2MOF as Desc2MOFModel
+from .desc2mof import Scaler
 from .generate import run_desc2mof, run_mof2desc_and_select
+from .prop2desc import (
+    Prop2Desc,
+    run_train_prop2desc,
+)
+from .train import train_desc2mof, train_mof2desc
+from .train import train_sk_model as _train_sk_model
+from .utils import (
+    ZENODO_RECORD,
+    _load_sk_scaler,
+    _require_ckpt,
+    create_scaler,
+    load_config,
+    load_feature_names,
+)
 
 
 class EGMOF:
@@ -52,30 +42,30 @@ class EGMOF:
 
     def __init__(
         self,
-        prop2desc_ckpt_path: Optional[str | Path] = None,
-        prop2desc_config_path: Optional[str | Path] = None,
-        skmodel_ckpt_dir: Optional[str | Path] = None,
+        prop2desc_ckpt_path: str | Path | None = None,
+        prop2desc_config_path: str | Path | None = None,
+        skmodel_ckpt_dir: str | Path | None = None,
         load_pretrained_modules: bool = True,
         accelerator: Literal["cpu", "cuda"] = "cpu",
-        devices: int | List[int] = 1,
+        devices: int | list[int] = 1,
     ) -> None:
-        self.prop2desc_ckpt_path: Optional[str | Path] = prop2desc_ckpt_path
-        self.prop2desc_config_path: Optional[str | Path] = prop2desc_config_path
-        self.skmodel_ckpt_dir: Optional[str | Path] = skmodel_ckpt_dir
+        self.prop2desc_ckpt_path: str | Path | None = prop2desc_ckpt_path
+        self.prop2desc_config_path: str | Path | None = prop2desc_config_path
+        self.skmodel_ckpt_dir: str | Path | None = skmodel_ckpt_dir
         self.load_pretrained_modules: bool = load_pretrained_modules
         self.accelerator: Literal["cpu", "cuda"] = accelerator
-        self.devices: int | List[int] = devices
+        self.devices: int | list[int] = devices
 
-        self.prop2desc: Optional[Prop2Desc] = None
-        self.desc2mof: Optional[Desc2MOFModel] = None
-        self.mof2desc: Optional[object] = None
-        self.sk_model: Optional[object] = None
+        self.prop2desc: Prop2Desc | None = None
+        self.desc2mof: Desc2MOFModel | None = None
+        self.mof2desc: object | None = None
+        self.sk_model: Any = None
         self._desc2mof_config: dict = {}
         self._desc2mof_feature_names: list[str] = []
         self._desc2mof_feature_name_path = Path(DEFAULT_DESC2MOF_FEATURE_NAME)
         self._desc2mof_scaler: Scaler | None = None
-        self._sk_feature_importances: Optional[list[float]] = None
-        self._sk_scaler: Optional[object] = None
+        self._sk_feature_importances: list[float] | None = None
+        self._sk_scaler: object | None = None
         self.setup()
 
     def setup(self):
@@ -131,6 +121,7 @@ class EGMOF:
     def _load_pretrained_mof2desc(self):
         if self._desc2mof_scaler is None:
             self._load_pretrained_desc2mof()
+        assert self._desc2mof_scaler is not None
         self.load_mof2desc(
             ckpt_path=DEFAULT_MOF2DESC_CKPT,
             config_path=DEFAULT_MOF2DESC_CONFIG,
@@ -204,7 +195,7 @@ class EGMOF:
                 )
 
         # Load config
-        with open(config_path, "r") as f:
+        with open(config_path) as f:
             config = yaml.safe_load(f)
 
         feature_names = load_feature_names(feature_name_path)
@@ -254,7 +245,7 @@ class EGMOF:
                 f"See: {ZENODO_RECORD}"
             )
 
-        with open(config_path, "r") as f:
+        with open(config_path) as f:
             config = yaml.safe_load(f)
 
         from .mof2desc import MOF2Desc as MOF2DescModel
@@ -270,11 +261,11 @@ class EGMOF:
 
     def train(
         self,
-        data_path: Optional[str | Path] = None,
-        task: Optional[str] = None,
-        prop2desc_config_path: Optional[str | Path] = None,
-        desc2mof_config_path: Optional[str | Path] = None,
-        mof2desc_config_path: Optional[str | Path] = None,
+        data_path: str | Path | None = None,
+        task: str | None = None,
+        prop2desc_config_path: str | Path | None = None,
+        desc2mof_config_path: str | Path | None = None,
+        mof2desc_config_path: str | Path | None = None,
     ):
         if data_path and self.prop2desc is None:
             self.train_prop2desc(data_path, task, prop2desc_config_path)
@@ -285,9 +276,9 @@ class EGMOF:
 
     def train_prop2desc(
         self,
-        data_path: str | Path = None,
-        task: Optional[str] = None,
-        prop2desc_config_path: Optional[str | Path] = None,
+        data_path: str | Path | None = None,
+        task: str | None = None,
+        prop2desc_config_path: str | Path | None = None,
     ) -> Prop2Desc:
         """train prop2desc model"""
         self.prop2desc = run_train_prop2desc(
@@ -301,10 +292,10 @@ class EGMOF:
 
     def train_desc2mof(
         self,
-        config_path: Optional[str | Path] = None,
-        train_data_dir: Optional[str | Path] = None,
-        val_data_dir: Optional[str | Path] = None,
-        test_data_dir: Optional[str | Path] = None,
+        config_path: str | Path | None = None,
+        train_data_dir: str | Path | None = None,
+        val_data_dir: str | Path | None = None,
+        test_data_dir: str | Path | None = None,
         accelerator: str | None = None,
         devices: int | list[int] | None = None,
         max_epochs: int = 200,
@@ -327,6 +318,8 @@ class EGMOF:
         train_dir = train_data_dir or config.get("train_data_dir")
         val_dir = val_data_dir or config.get("val_data_dir")
         test_dir = test_data_dir or config.get("test_data_dir")
+        if train_dir is None or val_dir is None or test_dir is None:
+            raise ValueError("train_data_dir, val_data_dir, and test_data_dir must be provided.")
 
         self.desc2mof = train_desc2mof(
             config=config,
@@ -349,10 +342,10 @@ class EGMOF:
 
     def train_mof2desc(
         self,
-        config_path: Optional[str | Path] = None,
-        train_data_dir: Optional[str | Path] = None,
-        valid_data_dir: Optional[str | Path] = None,
-        test_data_dir: Optional[str | Path] = None,
+        config_path: str | Path | None = None,
+        train_data_dir: str | Path | None = None,
+        valid_data_dir: str | Path | None = None,
+        test_data_dir: str | Path | None = None,
         accelerator: str | None = None,
         devices: int | list[int] | None = None,
         max_epochs: int = 500,
@@ -379,6 +372,8 @@ class EGMOF:
         train_dir = train_data_dir or config.get("train_data_dir")
         valid_dir = valid_data_dir or config.get("valid_data_dir")
         test_dir = test_data_dir or config.get("test_data_dir")
+        if train_dir is None or valid_dir is None or test_dir is None:
+            raise ValueError("train_data_dir, valid_data_dir, and test_data_dir must be provided.")
 
         self.mof2desc = train_mof2desc(
             config=config,
@@ -397,18 +392,18 @@ class EGMOF:
 
     def train_sk_model(
         self,
-        sk_model_config_path: Optional[str | Path] = None,
-        train_data_path: Optional[str | Path] = None,
-        val_data_path: Optional[str | Path] = None,
-        test_data_path: Optional[str | Path] = None,
-        target_col: Optional[str] = None,
-        scaler_type: Optional[Literal["standard", "minmax"]] = None,
-        save_model_path: Optional[str | Path] = None,
-        save_config_path: Optional[str | Path] = None,
-        descriptor_names_path: Optional[str | Path] = None,
-        n_estimators: Optional[int] = None,
-        random_state: Optional[int] = None,
-        n_jobs: Optional[int] = None,
+        sk_model_config_path: str | Path | None = None,
+        train_data_path: str | Path | None = None,
+        val_data_path: str | Path | None = None,
+        test_data_path: str | Path | None = None,
+        target_col: str | None = None,
+        scaler_type: Literal["standard", "minmax"] | None = None,
+        save_model_path: str | Path | None = None,
+        save_config_path: str | Path | None = None,
+        descriptor_names_path: str | Path | None = None,
+        n_estimators: int | None = None,
+        random_state: int | None = None,
+        n_jobs: int | None = None,
         **rf_kwargs,
     ) -> dict:
         """Train a RandomForestRegressor on 183 MOF descriptors and update instance state."""
@@ -455,7 +450,7 @@ class EGMOF:
     def _generate(
         self,
         num_samples: int = 100,
-        target_value: Optional[float | int] = None,
+        target_value: float | None = None,
         output_type: Literal["df", "token"] = "df",
         topk: int = 5,
         temperature: float = 1.0,
@@ -463,7 +458,7 @@ class EGMOF:
         batch_size: int = 256,
         num_workers: int = 0,
         return_descriptor: bool = False,
-    ) -> Union[pd.DataFrame, List[str]]:
+    ) -> pd.DataFrame | list[str]:
         """Generate MOF structures from target property.
 
         Pipeline:
@@ -551,7 +546,7 @@ class EGMOF:
     def generate(
         self,
         num_samples: int = 100,
-        target_value: Optional[float | int] = None,
+        target_value: float | None = None,
         topk: int = 5,
         temperature: float = 1.0,
         wmse_target: float = 0.5,
@@ -559,8 +554,8 @@ class EGMOF:
         num_workers: int = 0,
         return_descriptor: bool = False,
         build_cif: bool = False,
-        cif_dir: Optional[str | Path] = None,
-        new_bb_dir: Optional[str | Path] = None,
+        cif_dir: str | Path | None = None,
+        new_bb_dir: str | Path | None = None,
     ) -> pd.DataFrame:
         """Generate MOF structures, optionally building CIF files.
 
@@ -593,15 +588,18 @@ class EGMOF:
             return_descriptor=return_descriptor,
         )
 
+        if not isinstance(df, pd.DataFrame):
+            raise TypeError("Expected DataFrame output when output_type='df'.")
+
         if not build_cif:
             return df
 
         # ── CIF building ───────────────────────────────────────────────────
-        from .builder.make_bbs import make_bb
-        from .builder.build_MOFs import name_to_mof
-        from .builder import __builder_dir__
-        import numpy as np
         import pormake as pm
+
+        from .builder import __builder_dir__
+        from .builder.build_MOFs import name_to_mof
+        from .builder.make_bbs import make_bb
 
         if cif_dir is None:
             raise ValueError("cif_dir must be provided when build_cif=True")
@@ -614,7 +612,7 @@ class EGMOF:
         new_bb_dir.mkdir(parents=True, exist_ok=True)
 
         db = pm.Database()
-        cif_column = []
+        cif_column: list[str | None] = []
 
         for filename in df["filename"]:
             # Resolve SELFIES tokens → Gen_E/N
@@ -660,7 +658,7 @@ class EGMOF:
                 print(f"  [OK] {cif_path.name}")
                 cif_column.append(cif_path.name)
 
-            except Exception as e:
+            except (OSError, RuntimeError, ValueError, KeyError, TypeError, AttributeError) as e:
                 print(f"  [ERROR] {resolved}: {e}")
                 cif_column.append(None)
 

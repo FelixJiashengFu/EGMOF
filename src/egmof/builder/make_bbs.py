@@ -1,14 +1,13 @@
+import argparse
 import os
 import platform
-import shutil
-import argparse
 import re
+import shutil
 import tempfile
 from pathlib import Path
 
 from egmof.builder import __builder_dir__
 from egmof.builder.selfies2bb import decode_selfies_to_xyz_opt
-
 
 XTB_VERSION = "6.7.1"
 _XTB_ASSETS = {
@@ -126,7 +125,7 @@ def make_bb(
             engine=engine,
         )
         return True, out_name[:-4]
-    except Exception as err:
+    except (OSError, RuntimeError, ValueError, KeyError, TypeError) as err:
         print(f"[FAIL] {out_name} — {err}")
         return False, ""
 

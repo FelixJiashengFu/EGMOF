@@ -14,13 +14,18 @@ import numpy as np
 import pandas as pd
 from tqdm.auto import tqdm
 
+from egmof.checksums import verify_sha256
 from egmof.descriptors.zeo_output import parse_sa_line, zeo_field
 
 __desc_dir__ = Path(__file__).parent.resolve()
 
+# Pinned mharanczyk/zeoplusplus commit and archive SHA-256 digest.
+# When bumping ZEO_COMMIT_SHA, update ZEO_ARCHIVE_SHA256 to match the archive at ZEO_GITHUB_URL.
+ZEO_COMMIT_SHA = "4f5c7bd52b4f5a10c562523c84b44f7cd9528492"
 ZEO_GITHUB_URL = (
-    "https://github.com/mharanczyk/zeoplusplus/archive/refs/heads/master.tar.gz"
+    f"https://github.com/mharanczyk/zeoplusplus/archive/{ZEO_COMMIT_SHA}.tar.gz"
 )
+ZEO_ARCHIVE_SHA256 = "a940049c8c31df7ee264d637b92da65a2a20aa80dfd197e3b0eab74e6cce1bd2"
 
 
 def find_zeopp_bin() -> str | None:
@@ -57,11 +62,12 @@ def install_zeopp(force: bool = False) -> str:
 
     print("[INFO] Downloading and compiling Zeo++ from GitHub...")
     src_tar = zeopp_dir / "zeo.tar.gz"
-    src_dir = zeopp_dir / "zeoplusplus-master"
+    src_dir = zeopp_dir / f"zeoplusplus-{ZEO_COMMIT_SHA}"
 
     if not src_dir.exists():
         try:
             urllib.request.urlretrieve(ZEO_GITHUB_URL, src_tar)
+            verify_sha256(src_tar, ZEO_ARCHIVE_SHA256)
             with tarfile.open(src_tar, "r:gz") as tar:
                 tar.extractall(zeopp_dir, filter="data")
         except Exception as err:

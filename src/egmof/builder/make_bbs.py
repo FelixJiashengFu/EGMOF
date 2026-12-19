@@ -8,25 +8,37 @@ from pathlib import Path
 
 from egmof.builder import __builder_dir__
 from egmof.builder.selfies2bb import decode_selfies_to_xyz_opt
+from egmof.checksums import verify_sha256
 
 
 XTB_VERSION = "6.7.1"
+# Pinned release asset filenames and official SHA-256 digests from
+# https://github.com/grimme-lab/xtb/releases/tag/v6.7.1 (*.sha256).
+# When bumping XTB_VERSION, update each asset filename and SHA-256 digest together.
 _XTB_ASSETS = {
-    ("linux", "x86_64"): f"xtb-{XTB_VERSION}-linux-x86_64.tar.xz",
-    ("linux", "amd64"): f"xtb-{XTB_VERSION}-linux-x86_64.tar.xz",
+    ("linux", "x86_64"): (
+        f"xtb-{XTB_VERSION}-linux-x86_64.tar.xz",
+        "62a8d18778286e815292ee53d76ce447daf460a4dea3782c0f25cbac7019b5df",
+    ),
+    ("linux", "amd64"): (
+        f"xtb-{XTB_VERSION}-linux-x86_64.tar.xz",
+        "62a8d18778286e815292ee53d76ce447daf460a4dea3782c0f25cbac7019b5df",
+    ),
 }
+_XTB_SHA256 = {asset: sha256 for asset, sha256 in _XTB_ASSETS.values()}
 
 
 def get_xtb_download_info() -> tuple[str, str]:
     """Return (url, archive_filename) for the current OS/arch, or raise RuntimeError."""
     system = platform.system().lower()
     machine = platform.machine().lower()
-    asset = _XTB_ASSETS.get((system, machine))
-    if asset is None:
+    entry = _XTB_ASSETS.get((system, machine))
+    if entry is None:
         raise RuntimeError(
             f"Unsupported OS/architecture for automatic xTB download: {system}/{machine}. "
             "Please install xTB manually and ensure 'xtb' is available on PATH."
         )
+    asset, _sha256 = entry
     url = f"https://github.com/grimme-lab/xtb/releases/download/v{XTB_VERSION}/{asset}"
     return url, asset
 
@@ -50,6 +62,11 @@ def ensure_xtb_installed(force: bool = False) -> str:
         return str(local_bin)
 
     xtb_url, asset_name = get_xtb_download_info()
+    expected_sha256 = _XTB_SHA256.get(asset_name)
+    if expected_sha256 is None:
+        raise RuntimeError(
+            f"No pinned SHA-256 digest configured for xTB asset: {asset_name}"
+        )
     print(f"[INFO] xTB not found. Downloading from {xtb_url}")
     try:
         import tarfile
@@ -57,16 +74,20 @@ def ensure_xtb_installed(force: bool = False) -> str:
 
         with tempfile.TemporaryDirectory(prefix="egmof-xtb-") as temp:
             archive = Path(temp) / asset_name
-            urllib.request.urlretrieve(xtb_url, archive)
-            with tarfile.open(archive, "r:xz") as tar:
-                tar.extractall(builder_dir, filter="data")
+            try:
+                urllib.request.urlretrieve(xtb_url, archive)
+                verify_sha256(archive, expected_sha256)
+                with tarfile.open(archive, "r:xz") as tar:
+                    tar.extractall(builder_dir, filter="data")
+            finally:
+                archive.unlink(missing_ok=True)
         if not shutil.which(local_bin):
             raise FileNotFoundError(f"xTB executable missing from release: {local_bin}")
         print(f"[INFO] xTB installed to {local_bin}")
         return str(local_bin)
     except Exception as e:
         raise RuntimeError(
-            f"Failed to download/install xTB from {xtb_url}. "
+            f"Failed to download/install xTB from {xtb_url}: {e}. "
             "Please install xTB manually and ensure 'xtb' is on PATH."
         ) from e
 

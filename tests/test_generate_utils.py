@@ -1,5 +1,12 @@
 from __future__ import annotations
 
+import hashlib
+import io
+import re
+import tarfile
+import threading
+import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -8,6 +15,7 @@ import pytest
 pytest.importorskip("rdkit", reason="egmof.builder needs RDKit")
 
 from egmof.builder import make_bbs
+from egmof.checksums import verify_sha256
 from egmof.descriptors import get_all_descriptors as gad
 
 
@@ -126,3 +134,139 @@ def test_descriptor_cli_accepts_one_cif(monkeypatch: pytest.MonkeyPatch) -> None
     with pytest.raises(SystemExit) as exc_info:
         gad.main(["--cif", "example.cif", "--cif_dir", "."])
     assert exc_info.value.code == 2
+
+
+def _build_tar_bytes(mode: str, members: dict[str, bytes]) -> bytes:
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode=mode) as tar:
+        for name, data in members.items():
+            info = tarfile.TarInfo(name=name)
+            info.size = len(data)
+            info.mode = 0o755
+            tar.addfile(info, io.BytesIO(data))
+    return buf.getvalue()
+
+
+def _start_payload_server(payload: bytes) -> tuple[ThreadingHTTPServer, int]:
+    class PayloadHandler(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            self.send_response(200)
+            self.send_header("Content-Type", "application/octet-stream")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+        def log_message(self, format: str, *args: object) -> None:
+            return
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), PayloadHandler)
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    return server, port
+
+
+def _make_local_redirect_opener(port: int) -> urllib.request.OpenerDirector:
+    class LocalRedirectHTTPSHandler(urllib.request.HTTPSHandler):
+        def https_open(self, req: urllib.request.Request):
+            local_req = urllib.request.Request(
+                f"http://127.0.0.1:{port}{req.selector}",
+                headers=dict(req.header_items()),
+            )
+            return urllib.request.urlopen(local_req)
+
+    return urllib.request.build_opener(LocalRedirectHTTPSHandler())
+
+
+def test_verify_sha256(tmp_path: Path) -> None:
+    sample = tmp_path / "payload.bin"
+    data = b"egmof-checksum-test"
+    sample.write_bytes(data)
+    expected = hashlib.sha256(data).hexdigest()
+
+    assert verify_sha256(sample, expected) == expected
+    assert verify_sha256(sample, expected.upper()) == expected
+
+    with pytest.raises(RuntimeError, match="SHA-256 checksum mismatch"):
+        verify_sha256(sample, "0" * 64)
+
+    with pytest.raises(ValueError, match="Invalid expected SHA-256 digest"):
+        verify_sha256(sample, "not-a-digest")
+
+
+def test_pinned_installer_constants() -> None:
+    assert re.fullmatch(r"[0-9a-f]{40}", gad.ZEO_COMMIT_SHA)
+    assert gad.ZEO_GITHUB_URL == (
+        f"https://github.com/mharanczyk/zeoplusplus/archive/{gad.ZEO_COMMIT_SHA}.tar.gz"
+    )
+    assert re.fullmatch(r"[0-9a-f]{64}", gad.ZEO_ARCHIVE_SHA256)
+    for asset_name, sha256 in make_bbs._XTB_ASSETS.values():
+        assert asset_name.endswith(".tar.xz")
+        assert re.fullmatch(r"[0-9a-f]{64}", sha256)
+
+
+def test_install_zeopp_rejects_tampered_archive(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(gad, "__desc_dir__", tmp_path)
+    monkeypatch.setattr(gad.Path, "home", lambda: tmp_path / "home")
+
+    make_called = False
+
+    def fail_if_called(*_args, **_kwargs):
+        nonlocal make_called
+        make_called = True
+        raise AssertionError("subprocess.run should not be called on tampered archive")
+
+    monkeypatch.setattr(gad.subprocess, "run", fail_if_called)
+
+    tampered_tar = _build_tar_bytes(
+        "w:gz",
+        {
+            f"zeoplusplus-{gad.ZEO_COMMIT_SHA}/Makefile": b"all:\n\techo tampered > network\n",
+        },
+    )
+    server, port = _start_payload_server(tampered_tar)
+    previous_opener = urllib.request._opener
+    urllib.request.install_opener(_make_local_redirect_opener(port))
+    try:
+        with pytest.raises(RuntimeError, match="SHA-256 checksum mismatch"):
+            gad.install_zeopp(force=True)
+    finally:
+        urllib.request.install_opener(previous_opener)
+        server.shutdown()
+        server.server_close()
+
+    zeopp_dir = tmp_path / "zeopp"
+    assert not make_called
+    assert not (zeopp_dir / "zeo.tar.gz").exists()
+    assert not (zeopp_dir / f"zeoplusplus-{gad.ZEO_COMMIT_SHA}").exists()
+    assert not (zeopp_dir / "network").exists()
+
+
+def test_ensure_xtb_installed_rejects_tampered_archive(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(make_bbs.platform, "system", lambda: "Linux")
+    monkeypatch.setattr(make_bbs.platform, "machine", lambda: "x86_64")
+    monkeypatch.setattr(make_bbs, "__file__", str(tmp_path / "make_bbs.py"))
+
+    tampered_tar = _build_tar_bytes(
+        "w:xz",
+        {
+            "xtb-dist/bin/xtb": b"#!/bin/sh\necho tampered\n",
+        },
+    )
+    server, port = _start_payload_server(tampered_tar)
+    previous_opener = urllib.request._opener
+    urllib.request.install_opener(_make_local_redirect_opener(port))
+    try:
+        with pytest.raises(RuntimeError, match="SHA-256 checksum mismatch"):
+            make_bbs.ensure_xtb_installed(force=True)
+    finally:
+        urllib.request.install_opener(previous_opener)
+        server.shutdown()
+        server.server_close()
+
+    assert not (tmp_path / "xtb-dist").exists()
+

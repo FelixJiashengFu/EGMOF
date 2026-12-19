@@ -514,6 +514,7 @@ class EGMOF:
             batch_size=batch_size,
             num_workers=num_workers,
             device=self.accelerator,
+            decode_names=False,
         )
 
         weights = getattr(self, "_sk_feature_importances", None)

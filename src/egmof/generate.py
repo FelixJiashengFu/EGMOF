@@ -52,6 +52,7 @@ def run_desc2mof(
     batch_size: int = 256,
     num_workers: int = 0,
     device: str = "cuda",
+    decode_names: bool = True,
 ):
     """Run desc2mof inference: descriptor → MOF tokens (beam search)."""
     from .desc2mof import MOFGenDataset, decode_token2mof
@@ -87,7 +88,7 @@ def run_desc2mof(
             preds_output.append(preds.detach().cpu())
     preds_output = torch.concat(preds_output)
     all_output = preds_output.flatten(0, 1).tolist()
-    mof_names = decode_token2mof(all_output)
+    mof_names = decode_token2mof(all_output) if decode_names else None
     return all_output, mof_names, target_data
 
 
@@ -109,21 +110,46 @@ def run_mof2desc_and_select(
     feature_names: list[str] | None = None,
 ):
     """Run mof2desc, compute wmse, and select best MOFs."""
-    from .desc2mof import SEP_TOKEN
+    from .desc2mof import SEP_TOKEN, decode_token2mof
     from .mof2desc import Desc2MOFOutputDataset
-    from .desc2mof import decode_token2mof
 
     model = model.to(device)
     model.eval()
 
     descriptors = torch.as_tensor(target_data.x).reshape(-1, feature_size)
-    if topk <= 0 or len(descriptors) == 0 or len(all_output) != len(descriptors) * topk:
+    num_samples = len(descriptors)
+    if topk <= 0 or num_samples == 0 or len(all_output) != num_samples * topk:
         raise ValueError("Expected topk candidate beams for each target descriptor.")
 
     valid_mask, log_list = _parse_mof_output(all_output, SEP_TOKEN_ID=SEP_TOKEN)
-    x_tensor = descriptors.repeat_interleave(topk, dim=0)
+    valid_mask_reshaped = valid_mask.reshape(num_samples, topk)
+
+    candidate_sample_ids: list[int] = []
+    candidate_beam_ids: list[int] = []
+    if weights is not None:
+        for sample_idx in range(num_samples):
+            valid_beams = np.flatnonzero(valid_mask_reshaped[sample_idx])
+            if len(valid_beams) > 0:
+                for beam_idx in valid_beams:
+                    candidate_sample_ids.append(sample_idx)
+                    candidate_beam_ids.append(int(beam_idx))
+            else:
+                candidate_sample_ids.append(sample_idx)
+                candidate_beam_ids.append(0)
+    else:
+        selected_beams = valid_mask_reshaped.argmax(axis=1)
+        candidate_sample_ids = list(range(num_samples))
+        candidate_beam_ids = [int(b) for b in selected_beams]
+
+    candidate_outputs = [
+        all_output[sample_idx * topk + beam_idx]
+        for sample_idx, beam_idx in zip(candidate_sample_ids, candidate_beam_ids)
+    ]
+    x_tensor = descriptors[candidate_sample_ids]
     max_len = getattr(getattr(model, "model", None), "max_len", 512)
-    mof2desc_dataset = Desc2MOFOutputDataset(all_output, x_tensor, scaled=False, max_len=max_len)
+    mof2desc_dataset = Desc2MOFOutputDataset(
+        candidate_outputs, x_tensor, scaled=False, max_len=max_len
+    )
     mof2desc_loader = DataLoader(
         mof2desc_dataset,
         batch_size=batch_size,
@@ -135,8 +161,9 @@ def run_mof2desc_and_select(
     for batch in tqdm(mof2desc_loader, desc="mof2desc inference"):
         with torch.no_grad():
             target_desc, token_ids, attention_mask = batch
-            token_ids = token_ids.to(device)
-            attention_mask = attention_mask.to(device)
+            batch_max_len = max(1, int(attention_mask.sum(dim=1).max().item()))
+            token_ids = token_ids[:, :batch_max_len].to(device)
+            attention_mask = attention_mask[:, :batch_max_len].to(device)
             target_desc = target_desc.to(device)
             pred_desc = model(token_ids, attention_mask)
             if weights is not None:
@@ -144,22 +171,34 @@ def run_mof2desc_and_select(
                 wmse_output.append(wmse.cpu())
             mof2desc_preds.append(pred_desc.cpu())
 
-    mof2desc_preds = torch.concat(mof2desc_preds).numpy()
+    cand_preds = torch.concat(mof2desc_preds).numpy()
     if desc2mof_scaler is not None:
-        mof2desc_preds_decoded = desc2mof_scaler.decode(mof2desc_preds)
+        cand_preds_decoded = desc2mof_scaler.decode(cand_preds)
     else:
-        mof2desc_preds_decoded = mof2desc_preds
+        cand_preds_decoded = cand_preds
+
+    sample_idx_arr = np.asarray(candidate_sample_ids, dtype=np.intp)
+    beam_idx_arr = np.asarray(candidate_beam_ids, dtype=np.intp)
+
+    mof2desc_preds_decoded = np.full(
+        (num_samples, topk, feature_size),
+        np.nan,
+        dtype=np.result_type(cand_preds_decoded.dtype, np.float32),
+    )
+    mof2desc_preds_decoded[sample_idx_arr, beam_idx_arr] = cand_preds_decoded
 
     if weights is not None:
-        wmse_output = torch.concat(wmse_output).numpy()
-        wmse_reshaped = wmse_output.reshape(-1, topk)
+        wmse_cand = torch.concat(wmse_output).numpy()
+        wmse_reshaped = np.full(
+            (num_samples, topk),
+            np.inf,
+            dtype=np.result_type(wmse_cand.dtype, np.float32),
+        )
+        wmse_reshaped[sample_idx_arr, beam_idx_arr] = wmse_cand
     else:
         wmse_reshaped = None
 
-    mof_names_reshaped = np.array(decode_token2mof(all_output)).reshape(-1, topk)
-    valid_mask_reshaped = valid_mask.reshape(-1, topk)
-
-    row_idx = np.arange(len(mof_names_reshaped))
+    row_idx = np.arange(num_samples)
     if wmse_reshaped is not None:
         scorable = valid_mask_reshaped & np.isfinite(wmse_reshaped)
         wmse_masked = np.where(scorable, wmse_reshaped, np.inf)
@@ -171,13 +210,15 @@ def run_mof2desc_and_select(
         best_wmse = None
         final_mask = valid_mask_reshaped.any(axis=1)
 
-    best_mof_names = mof_names_reshaped[row_idx, min_indices]
+    best_mof_names = decode_token2mof(
+        [all_output[int(s * topk + b)] for s, b in zip(row_idx, min_indices)]
+    )
 
     result_df = pd.DataFrame({"filename": best_mof_names})
     if best_wmse is not None:
         result_df["wmse"] = best_wmse
 
-    best_descriptors = mof2desc_preds_decoded.reshape(-1, topk, feature_size)[row_idx, min_indices]
+    best_descriptors = mof2desc_preds_decoded[row_idx, min_indices]
     if sk_model is not None and sk_scaler is not None:
         finite_rows = np.isfinite(best_descriptors).all(axis=1)
         prop_preds = np.full(len(best_descriptors), np.nan)

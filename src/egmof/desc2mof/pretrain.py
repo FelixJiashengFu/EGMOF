@@ -101,7 +101,7 @@ if __name__ == "__main__":
 
     if config["resume_from"] is not None:
         model = Desc2MOF.load_from_checkpoint(
-            config["resume_from"], config=config, strict=False
+            config["resume_from"], config=config, strict=False, weights_only=True
         )
 
     if _IS_INTERACTIVE:
@@ -185,7 +185,9 @@ if __name__ == "__main__":
             if os.path.basename(ckpt).startswith("epoch")
         ][0]
         print(f"best_ckpt: ", best_ckpt)
-        model = Desc2MOF.load_from_checkpoint(best_ckpt, config=config, strict=False)
+        model = Desc2MOF.load_from_checkpoint(
+            best_ckpt, config=config, strict=False, weights_only=True
+        )
         trainer.test(model, test_loader)
 
     else:

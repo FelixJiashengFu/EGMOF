@@ -1,12 +1,15 @@
 from __future__ import annotations
 
+from collections import defaultdict
 from pathlib import Path
 from pickle import UnpicklingError
-from typing import List, Literal, Optional, Union
+from typing import Any, List, Literal, Optional, Union
+import warnings
+from zipfile import BadZipFile
 
-# import joblib
 import numpy as np
 import pandas as pd
+import torch
 import yaml
 
 
@@ -47,6 +50,45 @@ from .utils import create_scaler, load_feature_names, load_config, _load_sk_scal
 from .generate import run_desc2mof, run_mof2desc_and_select
 
 
+_TRUSTED_SKOPS_TYPES: frozenset[str] = frozenset({"sklearn.tree._tree.Tree"})
+
+
+def _checkpoint_safe_globals(*, include_scaler: bool = False) -> list[Any]:
+    """Return a minimal scoped allowlist for PyTorch Lightning checkpoints."""
+    from omegaconf import DictConfig, ListConfig
+    from omegaconf.base import ContainerMetadata, Metadata
+    from omegaconf.nodes import AnyNode
+
+    allowed: list[Any] = [
+        DictConfig,
+        ListConfig,
+        ContainerMetadata,
+        Metadata,
+        AnyNode,
+        defaultdict,
+        Any,
+        int,
+        list,
+        dict,
+    ]
+    if include_scaler:
+        allowed.append(Scaler)
+    try:
+        from lightning.fabric.utilities.data import AttributeDict as FabricAttributeDict
+
+        allowed.append(FabricAttributeDict)
+    except ImportError:
+        pass
+    try:
+        from pytorch_lightning.utilities.parsing import AttributeDict as PLAttributeDict
+
+        if PLAttributeDict not in allowed:
+            allowed.append(PLAttributeDict)
+    except ImportError:
+        pass
+    return allowed
+
+
 class EGMOF:
     """Orchestrator that wires configs → model/datamodule/trainer."""
 
@@ -58,6 +100,7 @@ class EGMOF:
         load_pretrained_modules: bool = True,
         accelerator: Literal["cpu", "cuda"] = "cpu",
         devices: int | List[int] = 1,
+        allow_unsafe_legacy_checkpoint: bool = False,
     ) -> None:
         self.prop2desc_ckpt_path: Optional[str | Path] = prop2desc_ckpt_path
         self.prop2desc_config_path: Optional[str | Path] = prop2desc_config_path
@@ -65,6 +108,7 @@ class EGMOF:
         self.load_pretrained_modules: bool = load_pretrained_modules
         self.accelerator: Literal["cpu", "cuda"] = accelerator
         self.devices: int | List[int] = devices
+        self.allow_unsafe_legacy_checkpoint: bool = allow_unsafe_legacy_checkpoint
 
         self.prop2desc: Optional[Prop2Desc] = None
         self.desc2mof: Optional[Desc2MOFModel] = None
@@ -87,37 +131,76 @@ class EGMOF:
             self.load_prop2desc(
                 ckpt_path=self.prop2desc_ckpt_path,
                 config_path=self.prop2desc_config_path,
+                allow_unsafe_legacy_checkpoint=self.allow_unsafe_legacy_checkpoint,
             )
 
-        self._load_sk_model()
+        self._load_sk_model(
+            allow_unsafe_legacy_checkpoint=self.allow_unsafe_legacy_checkpoint
+        )
 
-    def _load_sk_model(self):
-        """Load sklearn model and/or scaler with feature importances."""
+    def _load_sk_model(self, *, allow_unsafe_legacy_checkpoint: bool = False):
+        """Load sklearn model and/or scaler with feature importances.
+
+        Prefers ``feature_importances`` stored in YAML/JSON config. Persisted
+        scikit-learn models are loaded safely via ``skops.io`` after verifying
+        that no unexpected untrusted types are present. Legacy pickle/joblib
+        checkpoints are rejected unless ``allow_unsafe_legacy_checkpoint=True``.
+        """
+        if self.prop2desc_config_path:
+            scaler, fi_from_yaml = _load_sk_scaler(self.prop2desc_config_path)
+            self._sk_scaler = scaler
+            if fi_from_yaml is not None and any(fi_from_yaml):
+                self._sk_feature_importances = list(fi_from_yaml)
+
         if self.skmodel_ckpt_dir:
             skmodel_path = _require_ckpt(
                 Path(self.skmodel_ckpt_dir).name,
                 Path(self.skmodel_ckpt_dir).parent,
                 "rf",
             )
-            import joblib
-            import sklearn
+            import skops.io as sio
 
             try:
-                self.sk_model = joblib.load(skmodel_path)
-            except (AttributeError, ImportError, TypeError, UnpicklingError, ValueError) as error:
-                raise RuntimeError(
-                    f"Failed to load the Random Forest checkpoint {skmodel_path} with "
-                    f"scikit-learn {sklearn.__version__}. Use the scikit-learn version that "
-                    "produced the checkpoint or retrain the Random Forest."
-                ) from error
-            importances = self.sk_model.feature_importances_.tolist()
-            self._sk_feature_importances = importances if any(importances) else None
+                untrusted = sio.get_untrusted_types(file=skmodel_path)
+            except (BadZipFile, EOFError, KeyError, OSError, ValueError) as error:
+                if not allow_unsafe_legacy_checkpoint:
+                    raise ValueError(
+                        f"Refusing to load Random Forest checkpoint {skmodel_path}: "
+                        "not a valid skops archive. Legacy pickle/joblib files can "
+                        "execute arbitrary code. Re-save with skops.io or pass "
+                        "allow_unsafe_legacy_checkpoint=True only if you trust the file."
+                    ) from error
 
-        if self.prop2desc_config_path:
-            scaler, fi_from_yaml = _load_sk_scaler(self.prop2desc_config_path)
-            self._sk_scaler = scaler
+                warnings.warn(
+                    f"Loading legacy Random Forest pickle {skmodel_path} with joblib.load "
+                    "(allow_unsafe_legacy_checkpoint=True). This can execute arbitrary "
+                    "code from untrusted checkpoints.",
+                    UserWarning,
+                    stacklevel=2,
+                )
+                import joblib
+                import sklearn
+
+                try:
+                    self.sk_model = joblib.load(skmodel_path)
+                except (AttributeError, ImportError, TypeError, UnpicklingError, ValueError) as load_err:
+                    raise RuntimeError(
+                        f"Failed to load the Random Forest checkpoint {skmodel_path} with "
+                        f"scikit-learn {sklearn.__version__}. Use the scikit-learn version that "
+                        "produced the checkpoint or retrain the Random Forest."
+                    ) from load_err
+            else:
+                unexpected = [t for t in untrusted if t not in _TRUSTED_SKOPS_TYPES]
+                if unexpected:
+                    raise ValueError(
+                        f"Refusing to load Random Forest checkpoint {skmodel_path}: "
+                        f"contains untrusted skops types {unexpected}."
+                    )
+                self.sk_model = sio.load(skmodel_path, trusted=untrusted)
+
             if self._sk_feature_importances is None:
-                self._sk_feature_importances = fi_from_yaml
+                importances = self.sk_model.feature_importances_.tolist()
+                self._sk_feature_importances = importances if any(importances) else None
 
     def _load_pretrained_desc2mof(self):
         self.load_desc2mof(
@@ -126,6 +209,7 @@ class EGMOF:
             mean_path=DEFAULT_DESC2MOF_MEAN,
             std_path=DEFAULT_DESC2MOF_STD,
             feature_name_path=DEFAULT_DESC2MOF_FEATURE_NAME,
+            allow_unsafe_legacy_checkpoint=self.allow_unsafe_legacy_checkpoint,
         )
 
     def _load_pretrained_mof2desc(self):
@@ -135,9 +219,16 @@ class EGMOF:
             ckpt_path=DEFAULT_MOF2DESC_CKPT,
             config_path=DEFAULT_MOF2DESC_CONFIG,
             scaler=self._desc2mof_scaler,
+            allow_unsafe_legacy_checkpoint=self.allow_unsafe_legacy_checkpoint,
         )
 
-    def load_prop2desc(self, ckpt_path: str | Path, config_path: str | Path) -> None:
+    def load_prop2desc(
+        self,
+        ckpt_path: str | Path,
+        config_path: str | Path,
+        *,
+        allow_unsafe_legacy_checkpoint: bool = False,
+    ) -> None:
         ckpt_path = _require_ckpt(
             Path(ckpt_path).name,
             Path(ckpt_path).parent,
@@ -157,7 +248,9 @@ class EGMOF:
         if self.prop2desc is not None:
             return
         self.prop2desc = Prop2Desc.load(
-            ckpt_path=ckpt_path, config_path=config_path
+            ckpt_path=ckpt_path,
+            config_path=config_path,
+            allow_unsafe_legacy_checkpoint=allow_unsafe_legacy_checkpoint,
         ).to(device=self.accelerator)
 
     def load_desc2mof(
@@ -167,6 +260,8 @@ class EGMOF:
         mean_path: str | Path,
         std_path: str | Path,
         feature_name_path: str | Path,
+        *,
+        allow_unsafe_legacy_checkpoint: bool = False,
     ) -> None:
         """Load desc2mof model from checkpoint.
 
@@ -176,6 +271,8 @@ class EGMOF:
             mean_path: Path to mean CSV for scaler
             std_path: Path to std CSV for scaler
             feature_name_path: Path to feature name text file
+            allow_unsafe_legacy_checkpoint: If True, permit legacy weights_only=False
+                loading (unsafe for untrusted checkpoints). Defaults to False.
         """
         ckpt_path = _require_ckpt(
             Path(ckpt_path).name,
@@ -211,13 +308,30 @@ class EGMOF:
         scaler = create_scaler(mean_path, std_path, feature_names)
 
         # Load model
-        self.desc2mof = Desc2MOFModel.load_from_checkpoint(
-            ckpt_path,
-            config=config,
-            map_location="cpu",
-            strict=False,
-            weights_only=False,
-        )
+        if allow_unsafe_legacy_checkpoint:
+            warnings.warn(
+                f"Loading desc2mof checkpoint {ckpt_path} with weights_only=False "
+                "(allow_unsafe_legacy_checkpoint=True). This can execute arbitrary code "
+                "from untrusted checkpoints.",
+                UserWarning,
+                stacklevel=2,
+            )
+            self.desc2mof = Desc2MOFModel.load_from_checkpoint(
+                ckpt_path,
+                config=config,
+                map_location="cpu",
+                strict=False,
+                weights_only=False,
+            )
+        else:
+            with torch.serialization.safe_globals(_checkpoint_safe_globals()):
+                self.desc2mof = Desc2MOFModel.load_from_checkpoint(
+                    ckpt_path,
+                    config=config,
+                    map_location="cpu",
+                    strict=False,
+                    weights_only=True,
+                )
 
         # Store for later use
         self._desc2mof_scaler = scaler
@@ -230,6 +344,8 @@ class EGMOF:
         ckpt_path: str | Path,
         config_path: str | Path,
         scaler: Scaler,
+        *,
+        allow_unsafe_legacy_checkpoint: bool = False,
     ) -> None:
         """Load mof2desc model from checkpoint.
 
@@ -237,6 +353,8 @@ class EGMOF:
             ckpt_path: Path to mof2desc checkpoint (.ckpt)
             config_path: Path to mof2desc config YAML
             scaler: Scaler for descriptor normalization (can use desc2mof's scaler)
+            allow_unsafe_legacy_checkpoint: If True, permit legacy weights_only=False
+                loading (unsafe for untrusted checkpoints). Defaults to False.
         """
         ckpt_path = _require_ckpt(
             Path(ckpt_path).name,
@@ -259,14 +377,34 @@ class EGMOF:
 
         from .mof2desc import MOF2Desc as MOF2DescModel
 
-        self.mof2desc = MOF2DescModel.load_from_checkpoint(
-            ckpt_path,
-            config=config,
-            scaler=scaler,
-            map_location="cpu",
-            strict=False,
-            weights_only=False,
-        )
+        if allow_unsafe_legacy_checkpoint:
+            warnings.warn(
+                f"Loading mof2desc checkpoint {ckpt_path} with weights_only=False "
+                "(allow_unsafe_legacy_checkpoint=True). This can execute arbitrary code "
+                "from untrusted checkpoints.",
+                UserWarning,
+                stacklevel=2,
+            )
+            self.mof2desc = MOF2DescModel.load_from_checkpoint(
+                ckpt_path,
+                config=config,
+                scaler=scaler,
+                map_location="cpu",
+                strict=False,
+                weights_only=False,
+            )
+        else:
+            with torch.serialization.safe_globals(
+                _checkpoint_safe_globals(include_scaler=True)
+            ):
+                self.mof2desc = MOF2DescModel.load_from_checkpoint(
+                    ckpt_path,
+                    config=config,
+                    scaler=scaler,
+                    map_location="cpu",
+                    strict=False,
+                    weights_only=True,
+                )
 
     def train(
         self,

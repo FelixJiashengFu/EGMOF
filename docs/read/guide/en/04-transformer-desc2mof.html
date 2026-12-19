@@ -2,11 +2,11 @@
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Chapter 4 · Desc2MOF: translating numbers into a MOF recipe · EGMOF</title><link rel="stylesheet" href="../../../reading.css"></head>
-<body><header><nav aria-label="Navigation"><a href="../../../index.html">EGMOF · Site home</a>
+<body><a class="skip" href="#main">Skip to main content</a><header><nav aria-label="Navigation"><a href="../../../index.html">EGMOF · Site home</a>
 <a href="../README.html">Chapter index</a><a href="https://github.com/FelixJiashengFu/EGMOF/blob/main/docs/guide/en/04-transformer-desc2mof.md">Markdown source</a></nav></header>
-<main><h1 id="chapter-4--desc2mof-translating-numbers-into-a-mof-recipe">Chapter 4 · Desc2MOF: translating numbers into a MOF recipe</h1>
+<main id="main" tabindex="-1"><h1 id="chapter-4--desc2mof-translating-numbers-into-a-mof-recipe">Chapter 4 · Desc2MOF: translating numbers into a MOF recipe</h1>
 <blockquote>
-<p>中文版: <a href="../zh/04-transformer-desc2mof.html">../zh/04-transformer-desc2mof.md</a> · Index: <a href="../README.html">../README.md</a></p>
+<p><span lang="zh-Hans">中文版</span>: <a href="../zh/04-transformer-desc2mof.html">../zh/04-transformer-desc2mof.md</a> · Index: <a href="../README.html">../README.md</a></p>
 </blockquote>
 <p><strong>Goals</strong></p>
 <ol type="1">
@@ -16,41 +16,41 @@
 </ol>
 <hr />
 <h2 id="41-the-architecture-as-translation">4.1 The architecture as translation</h2>
-<div class="table-scroll"><table>
+<div class="table-scroll" tabindex="0" role="region" aria-label="Scrollable table: 4.1 The architecture as translation"><table><caption>4.1 The architecture as translation</caption>
 <colgroup>
 <col style="width: 33%" />
 <col style="width: 33%" />
 <col style="width: 33%" />
 </colgroup>
 <thead>
-<tr>
-<th>Translation</th>
-<th>Desc2MOF</th>
-<th>Code</th>
+<tr class="header">
+<th scope="col">Translation</th>
+<th scope="col">Desc2MOF</th>
+<th scope="col">Code</th>
 </tr>
 </thead>
 <tbody>
-<tr>
+<tr class="odd">
 <td>source tokens</td>
 <td>183 scalars, each embedded by <code>Linear(1, 256)</code> + sinusoidal position</td>
 <td><code>EmbeddingWithPositionalEncoding</code></td>
 </tr>
-<tr>
+<tr class="even">
 <td>encoder</td>
 <td>3 Transformer encoder layers, 8 heads</td>
 <td><code>Encoder</code> → memory <code>[B, 183, 256]</code></td>
 </tr>
-<tr>
+<tr class="odd">
 <td>target tokens</td>
 <td><code>[SOS] topo [CN] bb [SEP] … [EOS]</code>, vocabulary 1,885</td>
 <td><code>TokenEmbedding</code>, <code>PositionalEncodingOnly</code></td>
 </tr>
-<tr>
+<tr class="even">
 <td>decoder</td>
 <td>3 Transformer decoder layers with causal self-attention and cross-attention to the memory</td>
 <td><code>TransformerDecoder</code></td>
 </tr>
-<tr>
+<tr class="odd">
 <td>output</td>
 <td><code>Linear(256, 1885)</code> → logits</td>
 <td><code>output_head</code></td>
@@ -72,39 +72,39 @@
 <h2 id="43-beam-search-by-hand">4.3 Beam search, by hand</h2>
 <p>At inference the decoder generates left to right. Greedy decoding keeps the single best token each step; <strong>beam search</strong> keeps the <code>k</code> best partial sequences ranked by total log-probability. The default width is five. With weights available, the validator ranks valid beams by WMSE. Without weights, Python retains beam 0 if any beam in the group is valid, even when beam 0 fails the grammar check. <a href="https://github.com/FelixJiashengFu/EGMOF/blob/main/src/egmof/generate.py#L149-L185">Selection</a></p>
 <p><strong>Toy example</strong>, vocabulary {A, B, EOS}, <code>k = 2</code>. Log-probabilities given by the model (each row is a distribution: its probabilities sum to 1 up to rounding):</p>
-<div class="table-scroll"><table>
+<div class="table-scroll" tabindex="0" role="region" aria-label="Scrollable table: 4.3 Beam search, by hand"><table><caption>4.3 Beam search, by hand</caption>
 <thead>
-<tr>
-<th>step</th>
-<th>prefix</th>
-<th>log p(A)</th>
-<th>log p(B)</th>
-<th>log p(EOS)</th>
+<tr class="header">
+<th scope="col">step</th>
+<th scope="col">prefix</th>
+<th scope="col">log p(A)</th>
+<th scope="col">log p(B)</th>
+<th scope="col">log p(EOS)</th>
 </tr>
 </thead>
 <tbody>
-<tr>
+<tr class="odd">
 <td>1</td>
 <td><code>SOS</code></td>
 <td>−0.4</td>
 <td>−1.2</td>
 <td>−3.5</td>
 </tr>
-<tr>
+<tr class="even">
 <td>2</td>
 <td><code>SOS A</code></td>
 <td>−2.3</td>
 <td>−0.9</td>
 <td>−0.7</td>
 </tr>
-<tr>
+<tr class="odd">
 <td>2</td>
 <td><code>SOS B</code></td>
 <td>−2.3</td>
 <td>−2.6</td>
 <td>−0.2</td>
 </tr>
-<tr>
+<tr class="even">
 <td>3</td>
 <td><code>SOS A B</code></td>
 <td>−2.2</td>

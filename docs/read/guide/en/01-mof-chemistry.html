@@ -2,11 +2,11 @@
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Chapter 1 · MOFs as LEGO with a grammar · EGMOF</title><link rel="stylesheet" href="../../../reading.css"></head>
-<body><header><nav aria-label="Navigation"><a href="../../../index.html">EGMOF · Site home</a>
+<body><a class="skip" href="#main">Skip to main content</a><header><nav aria-label="Navigation"><a href="../../../index.html">EGMOF · Site home</a>
 <a href="../README.html">Chapter index</a><a href="https://github.com/FelixJiashengFu/EGMOF/blob/main/docs/guide/en/01-mof-chemistry.md">Markdown source</a></nav></header>
-<main><h1 id="chapter-1--mofs-as-lego-with-a-grammar">Chapter 1 · MOFs as LEGO with a grammar</h1>
+<main id="main" tabindex="-1"><h1 id="chapter-1--mofs-as-lego-with-a-grammar">Chapter 1 · MOFs as LEGO with a grammar</h1>
 <blockquote>
-<p>中文版: <a href="../zh/01-mof-chemistry.html">../zh/01-mof-chemistry.md</a> · Index: <a href="../README.html">../README.md</a></p>
+<p><span lang="zh-Hans">中文版</span>: <a href="../zh/01-mof-chemistry.html">../zh/01-mof-chemistry.md</a> · Index: <a href="../README.html">../README.md</a></p>
 </blockquote>
 <p><strong>What you will be able to do after this chapter</strong></p>
 <ol type="1">
@@ -17,26 +17,26 @@
 <hr />
 <h2 id="11-what-a-metalorganic-framework-is">1.1 What a metal–organic framework is</h2>
 <p>A metal–organic framework (MOF) is a crystalline solid built from two kinds of pieces:</p>
-<div class="table-scroll"><table>
+<div class="table-scroll" tabindex="0" role="region" aria-label="Scrollable table: 1.1 What a metal–organic framework is"><table><caption>1.1 What a metal–organic framework is</caption>
 <colgroup>
 <col style="width: 33%" />
 <col style="width: 33%" />
 <col style="width: 33%" />
 </colgroup>
 <thead>
-<tr>
-<th>Piece</th>
-<th>Chemistry</th>
-<th>Typical example</th>
+<tr class="header">
+<th scope="col">Piece</th>
+<th scope="col">Chemistry</th>
+<th scope="col">Typical example</th>
 </tr>
 </thead>
 <tbody>
-<tr>
+<tr class="odd">
 <td><strong>Inorganic node</strong> (secondary building unit, SBU)</td>
 <td>a metal ion or a metal–oxo cluster with a fixed set of outward-pointing bonds</td>
 <td>the Zn₄O(CO₂)₆ octahedron of MOF-5 (6 connection points)</td>
 </tr>
-<tr>
+<tr class="even">
 <td><strong>Organic linker</strong></td>
 <td>a rigid organic molecule with two or more coordinating groups</td>
 <td>terephthalate (1,4-benzenedicarboxylate, 2 connection points)</td>
@@ -49,31 +49,31 @@
 </blockquote>
 <h2 id="12-topology-the-blueprint">1.2 Topology: the blueprint</h2>
 <p>Strip a MOF down to “which piece is connected to which” and you get a <strong>net</strong>: vertices (nodes) joined by edges (linkers). Chemists name nets with three-letter <strong>RCSR symbols</strong>:</p>
-<div class="table-scroll"><table>
+<div class="table-scroll" tabindex="0" role="region" aria-label="Scrollable table: 1.2 Topology: the blueprint"><table><caption>1.2 Topology: the blueprint</caption>
 <thead>
-<tr>
-<th>Symbol</th>
-<th>Vertex connectivity</th>
-<th>Famous MOF</th>
+<tr class="header">
+<th scope="col">Symbol</th>
+<th scope="col">Vertex connectivity</th>
+<th scope="col">Famous MOF</th>
 </tr>
 </thead>
 <tbody>
-<tr>
+<tr class="odd">
 <td><code>pcu</code></td>
 <td>6-connected, primitive cubic</td>
 <td>MOF-5 / IRMOF series</td>
 </tr>
-<tr>
+<tr class="even">
 <td><code>dia</code></td>
 <td>4-connected, diamond</td>
 <td>many Zn/Cu tetrahedral MOFs</td>
 </tr>
-<tr>
+<tr class="odd">
 <td><code>srs</code></td>
 <td>3-connected, chiral</td>
 <td>SrSi₂ net</td>
 </tr>
-<tr>
+<tr class="even">
 <td><code>acs</code></td>
 <td>6-connected, trigonal prismatic</td>
 <td>MIL-88 family</td>
@@ -82,12 +82,12 @@
 </table></div>
 <p>A topology fixes, for each <em>slot</em> in the blueprint, how many connections the piece placed there must have. That number is the <strong>coordination number (CN)</strong> of the slot.</p>
 <p>EGMOF’s vocabulary contains <strong>1,286 topologies</strong> (<code>src/egmof/desc2mof/data/topology.txt</code>). For each one, <code>mof_topo_cn_dict.pkl</code> stores the CN of its node slots and the number of edge slots. You can inspect it yourself:</p>
-<pre class="python"><code>import pickle
+<pre class="python" tabindex="0" role="region" aria-label="Code block: 1.2 Topology: the blueprint"><code>import pickle
 t = pickle.load(open(&quot;src/egmof/desc2mof/data/mof_topo_cn_dict.pkl&quot;, &quot;rb&quot;))
 print(t[&quot;pcu&quot;])   # (array([6]), 1)  -&gt; one 6-c node slot, one edge slot
 print(t[&quot;srs&quot;])   # (array([3]), 1)  -&gt; one 3-c node slot, one edge slot</code></pre>
 <p>Edges always join two nodes, so every edge slot has CN = 2. The list of CNs that a topology demands is therefore</p>
-<pre><code>expected_cns = node_cns + [2] * edge_count        # e.g. pcu -&gt; [6, 2]</code></pre>
+<pre tabindex="0" role="region" aria-label="Code block: 1.2 Topology: the blueprint"><code>expected_cns = node_cns + [2] * edge_count        # e.g. pcu -&gt; [6, 2]</code></pre>
 <p>This one line (from <code>is_valid</code> in <code>src/egmof/desc2mof/utils.py</code>, and <code>topo_cn_dict</code> in the Rust <code>metadata.json</code>) is the whole chemical “grammar” that EGMOF checks.</p>
 <blockquote>
 <p>📖 <strong>Textbook link.</strong> O’Keeffe, Peskov, Ramsden &amp; Yaghi, “The Reticular Chemistry Structure Resource (RCSR) database of, and symbols for, crystal nets”, <em>Acc. Chem. Res.</em> <strong>41</strong>, 1782 (2008); O’Keeffe &amp; Yaghi, “Deconstructing the crystal structures of metal–organic frameworks and related materials into their underlying nets”, <em>Chem. Rev.</em> <strong>112</strong>, 675 (2012). Batten, Neville &amp; Turner, <em>Coordination Polymers: Design, Analysis and Application</em> (RSC, 2009) has a gentle chapter-length introduction to network topology.</p>
@@ -102,9 +102,9 @@ print(t[&quot;srs&quot;])   # (array([3]), 1)  -&gt; one 3-c node slot, one edge
 <p>The MOF is then simply named <code>topology+node(s)+edge(s)</code>, e.g. <strong><code>pcu+N123+E10</code></strong>. EGMOF’s data set is ~500k hypothetical MOFs generated this way, so a MOF <em>is</em> such a name, and generating a MOF means generating a name. <code>src/egmof/builder/build_MOFs.py</code> turns the name back into a <code>.cif</code> file.</p>
 <h2 id="14-the-name-as-a-token-sentence">1.4 The name as a token sentence</h2>
 <p>Desc2MOF does not write the name directly; it writes <strong>tokens</strong> (<code>bb2tkn</code> in <code>src/egmof/desc2mof/dataset.py</code>):</p>
-<pre class="text"><code>[SOS]  pcu  [CN_6] N123 [SEP]  [CN_2] [H] [C] [=C] … [#CH0] [Lr] [SEP]  [EOS]
+<figure class="ascii-diagram"><pre class="text" tabindex="0" role="img" aria-label="MOF token sentence diagram"><code>[SOS]  pcu  [CN_6] N123 [SEP]  [CN_2] [H] [C] [=C] … [#CH0] [Lr] [SEP]  [EOS]
         │    └── node slot ──┘   └─── edge slot: E10 as 48 SELFIES tokens ───┘
-     topology</code></pre>
+     topology</code></pre><figcaption>Diagram of a MOF token sentence: starts with [SOS], followed by topology token pcu, a node slot ([CN_6] N123 [SEP]), an edge slot ([CN_2] followed by 48 SELFIES tokens for E10 and [SEP]), and ends with [EOS].</figcaption></figure>
 <p>Each building block is preceded by its CN token and closed by <code>[SEP]</code>. The 534 metal nodes (including <code>N123</code>) and the 20 edge identifiers in <code>metal_edge.txt</code> each use a single token. One special entry, <code>E0</code>, specifies a direct connection. The builder assigns <code>None</code> to that edge. Every organic building block is spelled out as a SELFIES string (Chapter 4): the 156 library edges and 92 organic library nodes stored in <code>bb2selfies.pkl</code> (<code>E10</code> included), and any new linker the model invents. The atoms that attach to the framework are marked with the dummy atom <code>[Lr]</code> (lawrencium, chosen because it never appears in real linkers), so the “CN” of a SELFIES block is the number of <code>[Lr]</code> it contains. These strings are long: over all 248 entries of <code>bb2selfies.pkl</code> the median is <strong>44 SELFIES tokens</strong> and the longest (the organic node <code>N704</code>) has <strong>298</strong>; the 156 two-connected edge linkers (<code>E*</code>) alone have a median of <strong>36</strong> and a maximum of 92, while the 92 multitopic organic nodes (<code>N*</code>, 3–8 <code>[Lr]</code> each) are longer. Keep those numbers in mind; they explain a real bug we fixed in the Rust engine (Chapter 7).</p>
 <h2 id="15-the-validity-rule-worked-by-hand">1.5 The validity rule, worked by hand</h2>
 <p><code>is_valid</code> accepts a token sentence when all of the following hold:</p>
@@ -115,36 +115,36 @@ print(t[&quot;srs&quot;])   # (array([3]), 1)  -&gt; one 3-c node slot, one edge
 <li>each <strong>multi-token</strong> (SELFIES) segment contains exactly <code>CN</code> copies of <code>[Lr]</code> and survives a SELFIES round trip, <code>encoder(decoder(s)) == s</code>.</li>
 </ol>
 <p><strong>Worked example.</strong> Topology <code>pcu</code> demands <code>[6, 2]</code>.</p>
-<div class="table-scroll"><table>
+<div class="table-scroll" tabindex="0" role="region" aria-label="Scrollable table: 1.5 The validity rule, worked by hand"><table><caption>1.5 The validity rule, worked by hand</caption>
 <colgroup>
 <col style="width: 33%" />
 <col style="width: 33%" />
 <col style="width: 33%" />
 </colgroup>
 <thead>
-<tr>
-<th>Candidate</th>
-<th>Verdict</th>
-<th>Why</th>
+<tr class="header">
+<th scope="col">Candidate</th>
+<th scope="col">Verdict</th>
+<th scope="col">Why</th>
 </tr>
 </thead>
 <tbody>
-<tr>
+<tr class="odd">
 <td><code>pcu [CN_6] N123 [SEP] [CN_2] E0 [SEP]</code></td>
 <td>✅ valid</td>
 <td><code>N123</code> fits the six-connected node slot, <code>E0</code> fits the two-ended edge slot</td>
 </tr>
-<tr>
+<tr class="even">
 <td><code>pcu [CN_6] N123 [SEP]</code></td>
 <td>❌</td>
 <td>1 segment, expected 2</td>
 </tr>
-<tr>
+<tr class="odd">
 <td><code>pcu [CN_6] E0 [SEP] [CN_2] N123 [SEP]</code></td>
 <td>❌</td>
 <td>slot 0 needs CN 6, while <code>E0</code> represents a two-ended edge slot (nodes precede edges)</td>
 </tr>
-<tr>
+<tr class="even">
 <td><code>pcu [CN_6] N123 [SEP] [CN_2] [C][=C][Lr] [SEP]</code></td>
 <td>❌</td>
 <td>SELFIES edge has one <code>[Lr]</code>, the slot needs 2</td>
@@ -152,7 +152,7 @@ print(t[&quot;srs&quot;])   # (array([3]), 1)  -&gt; one 3-c node slot, one edge
 </tbody>
 </table></div>
 <p>You can reproduce the verdicts with the Rust CLI, which prints the same failure reasons as Python’s <code>log_list</code>:</p>
-<pre class="bash"><code>egmof-rs validate --models-dir models --input my_tokens.json</code></pre>
+<pre class="bash" tabindex="0" role="region" aria-label="Code block: 1.5 The validity rule, worked by hand"><code>egmof-rs validate --models-dir models --input my_tokens.json</code></pre>
 <p>(<code>my_tokens.json</code> holds a list of token-id lists. Start each one with <code>[SOS]</code> = 1, as Rust beams do; for output of Python’s <code>generate_beam</code>, which has its <code>[SOS]</code> removed, prepend the 1 yourself.)</p>
 <p>The example CIF labels each direct edge as <code>None</code>. In the same crystal you can compare the connectivity of a node to the chemical coordination of an individual copper atom. <a href="../structure-and-adsorption_en.html">Worked cell example</a> · <a href="https://github.com/FelixJiashengFu/EGMOF/blob/main/src/egmof/builder/build_MOFs.py">Assembly code</a></p>
 <h2 id="16-why-this-representation-is-clever-and-what-it-cannot-do">1.6 Why this representation is clever (and what it cannot do)</h2>

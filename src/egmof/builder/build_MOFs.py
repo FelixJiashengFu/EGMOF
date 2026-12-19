@@ -5,8 +5,11 @@ code mofified from 'https://github.com/parkjunkil/MOFFUSION/blob/main/utils/buil
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
+import os
 from pathlib import Path
 import re
+import threading
 
 import numpy as np
 import pormake as pm
@@ -17,6 +20,16 @@ pm.log.disable_print()
 pm.log.disable_file_print()
 
 _BUILDING_BLOCK_NAME = re.compile(r"(?:Gen_|Custom_)?([NE])\d+")
+_TOPO_LOAD_LOCK = threading.Lock()
+_DEFAULT_MAX_WORKERS_CAP = 8
+
+
+def _resolve_max_workers(max_workers: int | None) -> int:
+    if max_workers is None:
+        return min(os.cpu_count() or 1, _DEFAULT_MAX_WORKERS_CAP)
+    if max_workers < 1:
+        raise ValueError(f"max_workers must be >= 1, got {max_workers}")
+    return int(max_workers)
 
 
 def count_normal_atoms(bb):
@@ -52,6 +65,7 @@ def name_to_mof(
     db: pm.Database | None = None,
     new_bb_dir: str | Path | None = None,
     max_atoms: int = 5000,
+    new_bb_db: pm.Database | None = None,
 ):
     if db is None:
         db = pm.Database()
@@ -75,7 +89,8 @@ def name_to_mof(
         else:
             _edge_bb_names.append(bb)
 
-    _topology = db.get_topo(_topo_name)
+    with _TOPO_LOAD_LOCK:
+        _topology = db.get_topo(_topo_name)
     expected_nodes = len(_topology.unique_node_types)
     if len(_node_bb_names) != expected_nodes:
         raise ValueError(
@@ -88,7 +103,6 @@ def name_to_mof(
             f"Topology {_topo_name!r} supports {expected_edges} edge blocks, "
             f"received {len(_edge_bb_names)}"
         )
-    new_bb_db = None
 
     def get_bb(name: str):
         nonlocal new_bb_db
@@ -134,7 +148,10 @@ def build_materials(
     save_dir: str | Path | None = None,
     cutoff: float = 1e9,
     new_bb_dir: str | Path | None = None,
+    max_workers: int | None = None,
 ):
+    worker_count = _resolve_max_workers(max_workers)
+
     # Default save_dir
     if save_dir is None:
         save_dir = f"{__builder_dir__}/examples/cifs"
@@ -152,7 +169,8 @@ def build_materials(
     if not candidate_path.exists():
         raise FileNotFoundError(f"Candidate file does not exist: {candidate_path}")
 
-    Path(save_dir).resolve().mkdir(exist_ok=True, parents=True)
+    save_dir_path = Path(save_dir).resolve()
+    save_dir_path.mkdir(exist_ok=True, parents=True)
 
     # Read MOF names
     with candidate_path.open(encoding="utf-8") as f:
@@ -162,37 +180,59 @@ def build_materials(
     print(f"Output directory: {save_dir}")
     print("Start generation.")
 
-    # Generate all MOFs
-    success_count = 0
-    for name in mof_names:
-        print(f"Generating: {name}", end=" ")
+    resolved_new_bb_dir = (
+        Path(new_bb_dir) if new_bb_dir is not None else Path(__builder_dir__) / "new_bbs"
+    )
+    needs_new_bb_db = any(
+        any(tok.startswith(("Gen_", "Custom_")) for tok in name.split("+")[1:])
+        for name in mof_names
+    )
+    new_bb_db = pm.Database(bb_dir=resolved_new_bb_dir) if needs_new_bb_db else None
 
+    def _build_one(name: str) -> tuple[bool, str]:
         try:
-            mof = name_to_mof(name, db, new_bb_dir=new_bb_dir)
+            mof = name_to_mof(
+                name,
+                db,
+                new_bb_dir=resolved_new_bb_dir,
+                new_bb_db=new_bb_db,
+            )
 
             if isinstance(mof, str):
-                print(f"-> Skipped: {mof}")
-                continue
+                return False, f"-> Skipped: {mof}"
 
             min_cell_length = np.min(mof.atoms.cell.cellpar()[:3])
             if min_cell_length < 4.5:
-                print("-> Too small cell. Skip.")
-                continue
+                return False, "-> Too small cell. Skip."
 
             max_cell_length = np.max(mof.atoms.cell.cellpar()[:3])
             if max_cell_length >= cutoff:
-                print(
-                    f"-> Cell length {max_cell_length:.1f} >= cutoff ({cutoff}). Skip."
+                return (
+                    False,
+                    f"-> Cell length {max_cell_length:.1f} >= cutoff ({cutoff}). Skip.",
                 )
-                continue
 
-            cif_path = Path(save_dir) / f"{name}.cif"
+            cif_path = save_dir_path / f"{name}.cif"
             mof.write_cif(str(cif_path))
-            print(f"-> Saved: {cif_path.name}")
-            success_count += 1
+            return True, f"-> Saved: {cif_path.name}"
 
         except Exception as e:
-            print(f"-> Error: {e}")
+            return False, f"-> Error: {e}"
+
+    # Deduplicate unique MOF names to avoid concurrent writes to the same CIF path
+    unique_names = list(dict.fromkeys(mof_names))
+    if worker_count == 1 or len(unique_names) <= 1:
+        results = {name: _build_one(name) for name in unique_names}
+    else:
+        with ThreadPoolExecutor(max_workers=min(worker_count, len(unique_names))) as pool:
+            results = dict(zip(unique_names, pool.map(_build_one, unique_names), strict=True))
+
+    success_count = 0
+    for name in mof_names:
+        ok, msg = results[name]
+        print(f"Generating: {name} {msg}")
+        if ok:
+            success_count += 1
 
     print(f"\nEnd generation. Success: {success_count}/{len(mof_names)}")
 
@@ -222,6 +262,13 @@ if __name__ == "__main__":
         default=1e9,
         help="Max cell length threshold (default: 1e9, save all)",
     )
+    parser.add_argument(
+        "-w",
+        "--max-workers",
+        type=int,
+        default=None,
+        help="Max parallel worker threads (default: bounded CPU count)",
+    )
 
     args = parser.parse_args()
 
@@ -236,4 +283,5 @@ if __name__ == "__main__":
         save_dir=args.save_dir,
         cutoff=args.cutoff,
         new_bb_dir=args.new_bb_dir,
+        max_workers=args.max_workers,
     )

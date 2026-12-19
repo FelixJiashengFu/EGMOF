@@ -561,6 +561,7 @@ class EGMOF:
         build_cif: bool = False,
         cif_dir: Optional[str | Path] = None,
         new_bb_dir: Optional[str | Path] = None,
+        max_workers: Optional[int] = None,
     ) -> pd.DataFrame:
         """Generate MOF structures, optionally building CIF files.
 
@@ -576,6 +577,8 @@ class EGMOF:
             build_cif: If True, run make_bb + build MOF CIF for each generated MOF
             cif_dir: Directory to save CIF files (required if build_cif=True)
             new_bb_dir: Directory for custom BB xyz files (default: builder/new_bbs)
+            max_workers: Max parallel workers for xTB optimization and CIF building
+                (default: bounded CPU count up to 8)
 
         Returns:
             DataFrame with filename, wmse, pred_value (+ descriptors if return_descriptor=True).
@@ -597,11 +600,14 @@ class EGMOF:
             return df
 
         # ── CIF building ───────────────────────────────────────────────────
-        from .builder.make_bbs import make_bb
-        from .builder.build_MOFs import name_to_mof
+        from concurrent.futures import ThreadPoolExecutor
+
         from .builder import __builder_dir__
-        import numpy as np
+        from .builder.build_MOFs import _resolve_max_workers, name_to_mof
+        from .builder.make_bbs import get_counters, make_bb
         import pormake as pm
+
+        worker_count = _resolve_max_workers(max_workers)
 
         if cif_dir is None:
             raise ValueError("cif_dir must be provided when build_cif=True")
@@ -613,56 +619,140 @@ class EGMOF:
         new_bb_dir = Path(new_bb_dir)
         new_bb_dir.mkdir(parents=True, exist_ok=True)
 
-        db = pm.Database()
-        cif_column = []
+        filenames = df["filename"].tolist()
 
-        for filename in df["filename"]:
-            # Resolve SELFIES tokens → Gen_E/N
+        # Stage 1: Collect unique novel SELFIES tokens in first-seen order,
+        # pre-allocate sequential Gen_E*/Gen_N* names in O(1), and optimize concurrently.
+        unique_selfies: list[str] = []
+        seen_selfies: set[str] = set()
+        for filename in filenames:
+            for token in filename.split("+"):
+                if token.startswith("[") and "[Lr]" in token and token not in seen_selfies:
+                    seen_selfies.add(token)
+                    unique_selfies.append(token)
+
+        selfies_to_bb: dict[str, Optional[str]] = {}
+        if unique_selfies:
+            e_counter, n_counter = get_counters(str(new_bb_dir))
+            selfies_jobs: list[tuple[str, str]] = []
+            for token in unique_selfies:
+                cn = token.count("[Lr]")
+                if cn < 2:
+                    print(f"  [FAIL] make_bb: {token[:40]}...")
+                    selfies_to_bb[token] = None
+                    continue
+                if cn == 2:
+                    e_counter += 1
+                    out_name = f"Gen_E{e_counter}.xyz"
+                else:
+                    n_counter += 1
+                    out_name = f"Gen_N{n_counter}.xyz"
+                selfies_jobs.append((token, out_name))
+
+            use_parallel_bb = worker_count > 1 and len(selfies_jobs) > 1
+            omp_threads = 1 if use_parallel_bb else None
+
+            def _run_make_bb(job: tuple[str, str]) -> tuple[str, bool, str]:
+                token, out_name = job
+                success, bb_name = make_bb(
+                    token,
+                    run_dir=str(new_bb_dir),
+                    out_name=out_name,
+                    omp_num_threads=omp_threads,
+                )
+                return token, success, bb_name
+
+            if use_parallel_bb:
+                with ThreadPoolExecutor(
+                    max_workers=min(worker_count, len(selfies_jobs))
+                ) as pool:
+                    bb_results = list(pool.map(_run_make_bb, selfies_jobs))
+            else:
+                bb_results = [_run_make_bb(job) for job in selfies_jobs]
+
+            for token, success, bb_name in bb_results:
+                if not success:
+                    print(f"  [FAIL] make_bb: {token[:40]}...")
+                    selfies_to_bb[token] = None
+                else:
+                    selfies_to_bb[token] = bb_name
+
+        # Stage 2: Resolve MOF names from in-run cache, share pm.Database(bb_dir=new_bb_dir),
+        # and build CIFs in parallel while preserving exact DataFrame row order.
+        resolved_entries: list[Optional[str]] = []
+        for filename in filenames:
             tokens = filename.split("+")
             resolved_tokens = []
             failed = False
             for token in tokens:
                 if token.startswith("[") and "[Lr]" in token:
-                    success, bb_name = make_bb(token, run_dir=str(new_bb_dir))
-                    if not success:
-                        print(f"  [FAIL] make_bb: {token[:40]}...")
+                    bb_name = selfies_to_bb.get(token)
+                    if not bb_name:
                         failed = True
                         break
                     resolved_tokens.append(bb_name)
                 else:
                     resolved_tokens.append(token)
+            resolved_entries.append(None if failed else "+".join(resolved_tokens))
 
-            if failed:
-                cif_column.append(None)
+        db = pm.Database()
+        needs_new_bb_db = any(
+            entry is not None
+            and any(tok.startswith(("Gen_", "Custom_")) for tok in entry.split("+")[1:])
+            for entry in resolved_entries
+        )
+        new_bb_db = pm.Database(bb_dir=new_bb_dir) if needs_new_bb_db else None
+
+        cif_by_resolved: dict[str, Optional[str]] = {}
+        to_build: list[str] = []
+        for resolved in resolved_entries:
+            if resolved is None or resolved in cif_by_resolved:
                 continue
-
-            resolved = "+".join(resolved_tokens)
             cif_path = cif_dir / f"{resolved}.cif"
-
             if cif_path.exists():
-                cif_column.append(cif_path.name)
-                continue
+                cif_by_resolved[resolved] = cif_path.name
+            else:
+                cif_by_resolved[resolved] = None
+                to_build.append(resolved)
 
+        def _build_cif(resolved: str) -> tuple[str, Optional[str], str]:
+            cif_path = cif_dir / f"{resolved}.cif"
             try:
-                mof = name_to_mof(resolved, db=db, new_bb_dir=str(new_bb_dir))
+                mof = name_to_mof(
+                    resolved,
+                    db=db,
+                    new_bb_dir=str(new_bb_dir),
+                    new_bb_db=new_bb_db,
+                )
 
                 if isinstance(mof, str):
-                    print(f"  [SKIP] {resolved}: {mof}")
-                    cif_column.append(None)
-                    continue
+                    return resolved, None, f"  [SKIP] {resolved}: {mof}"
 
                 if np.min(mof.atoms.cell.cellpar()[:3]) < 4.5:
-                    print(f"  [SKIP] {resolved}: too small cell")
-                    cif_column.append(None)
-                    continue
+                    return resolved, None, f"  [SKIP] {resolved}: too small cell"
 
                 mof.write_cif(str(cif_path))
-                print(f"  [OK] {cif_path.name}")
-                cif_column.append(cif_path.name)
+                return resolved, cif_path.name, f"  [OK] {cif_path.name}"
 
             except Exception as e:
-                print(f"  [ERROR] {resolved}: {e}")
-                cif_column.append(None)
+                return resolved, None, f"  [ERROR] {resolved}: {e}"
+
+        if worker_count > 1 and len(to_build) > 1:
+            with ThreadPoolExecutor(
+                max_workers=min(worker_count, len(to_build))
+            ) as pool:
+                build_results = list(pool.map(_build_cif, to_build))
+        else:
+            build_results = [_build_cif(resolved) for resolved in to_build]
+
+        for resolved, cif_name, message in build_results:
+            print(message)
+            cif_by_resolved[resolved] = cif_name
+
+        cif_column = [
+            None if resolved is None else cif_by_resolved[resolved]
+            for resolved in resolved_entries
+        ]
 
         df = df.copy()
         df["cif"] = cif_column

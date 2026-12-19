@@ -195,18 +195,28 @@ class Desc2MOFOutputDataset(Dataset):
             for row in self.generated_ids_list
         ]
 
+        pad_len = max(
+            1,
+            min(max_len, max((len(seq) for seq in self.clean_ids), default=1)),
+        )
+
         token_ids_list, attention_list = [], []
         for seq in self.clean_ids:
-            seq = seq[:max_len]
-            attention = [1 for _ in range(len(seq))]
-            if len(seq) < max_len:
-                seq += [PAD_TOKEN] * (max_len - len(seq))
-                attention += [0] * (max_len - len(attention))
+            seq = seq[:pad_len]
+            attention = [1] * len(seq)
+            if len(seq) < pad_len:
+                pad_count = pad_len - len(seq)
+                seq = seq + [PAD_TOKEN] * pad_count
+                attention = attention + [0] * pad_count
             token_ids_list.append(seq)
             attention_list.append(attention)
 
-        self.token_ids = torch.tensor(token_ids_list, dtype=torch.long)
-        self.attention_mask = torch.tensor(attention_list, dtype=torch.long)
+        if token_ids_list:
+            self.token_ids = torch.tensor(token_ids_list, dtype=torch.long)
+            self.attention_mask = torch.tensor(attention_list, dtype=torch.long)
+        else:
+            self.token_ids = torch.empty((0, pad_len), dtype=torch.long)
+            self.attention_mask = torch.empty((0, pad_len), dtype=torch.long)
 
         if scaled and scaler is None:
             standard_scaler = StandardScaler()

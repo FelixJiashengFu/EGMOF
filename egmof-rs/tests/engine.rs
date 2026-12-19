@@ -44,4 +44,17 @@ fn engine_reuses_sessions_and_repeats_a_seeded_batched_run() {
     let repeated = engine.generate(&config).expect("reuse the sessions");
     assert_eq!(first.grammar_valid_beams, repeated.grammar_valid_beams);
     assert_eq!(first.results, repeated.results);
+    drop(engine);
+
+    // Verify legacy stateless encoder + decoder bundles still load and produce identical results.
+    let legacy_dir = dir.join("legacy");
+    if legacy_dir.exists() {
+        let mut legacy_engine =
+            Engine::load(&legacy_dir, EngineOptions::default()).expect("load legacy ONNX bundle");
+        let legacy_report = legacy_engine
+            .generate(&config)
+            .expect("generate with legacy stateless bundle");
+        assert_eq!(first.grammar_valid_beams, legacy_report.grammar_valid_beams);
+        assert_eq!(first.results, legacy_report.results);
+    }
 }

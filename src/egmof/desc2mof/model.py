@@ -1373,6 +1373,131 @@ class TransformerDecoder(nn.Module):
             memory_key_padding_mask=memory_key_padding_mask,
         )
 
+    def precompute_cross_kv(
+        self, memory: torch.Tensor
+    ) -> tuple[tuple[torch.Tensor, torch.Tensor], ...]:
+        """Precompute static per-layer cross-attention keys and values from encoder memory."""
+        bsz, src_len, d_model = memory.shape
+        cross_kv: list[tuple[torch.Tensor, torch.Tensor]] = []
+        for layer in self.decoder.layers:
+            mha = layer.multihead_attn
+            num_heads = mha.num_heads
+            head_dim = d_model // num_heads
+            w = mha.in_proj_weight
+            b = mha.in_proj_bias
+            w_k = w[d_model : 2 * d_model]
+            w_v = w[2 * d_model :]
+            if b is not None:
+                b_k = b[d_model : 2 * d_model]
+                b_v = b[2 * d_model :]
+            else:
+                b_k = b_v = None
+            k = (
+                F.linear(memory, w_k, b_k)
+                .view(-1, src_len, num_heads, head_dim)
+                .transpose(1, 2)
+                .contiguous()
+            )
+            v = (
+                F.linear(memory, w_v, b_v)
+                .view(-1, src_len, num_heads, head_dim)
+                .transpose(1, 2)
+                .contiguous()
+            )
+            cross_kv.append((k, v))
+        return tuple(cross_kv)
+
+    def forward_step(
+        self,
+        tgt_step: torch.Tensor,
+        cross_kv: tuple[tuple[torch.Tensor, torch.Tensor], ...],
+        past_key_values: tuple[tuple[torch.Tensor, torch.Tensor], ...] | None = None,
+        tgt_key_padding_mask: torch.Tensor | None = None,
+        memory_key_padding_mask: torch.Tensor | None = None,
+    ) -> tuple[torch.Tensor, tuple[tuple[torch.Tensor, torch.Tensor], ...]]:
+        """Run one incremental decoding step using cached self-attention and static cross-attention K/V."""
+        bsz, q_len, d_model = tgt_step.shape
+        x = tgt_step
+        self_attn_mask = None
+        if tgt_key_padding_mask is not None:
+            self_attn_mask = torch.where(
+                tgt_key_padding_mask[:, None, None, :],
+                torch.tensor(float("-inf"), device=x.device, dtype=x.dtype),
+                torch.tensor(0.0, device=x.device, dtype=x.dtype),
+            )
+        mem_attn_mask = None
+        if memory_key_padding_mask is not None:
+            mem_attn_mask = torch.where(
+                memory_key_padding_mask[:, None, None, :],
+                torch.tensor(float("-inf"), device=x.device, dtype=x.dtype),
+                torch.tensor(0.0, device=x.device, dtype=x.dtype),
+            )
+
+        present_kv: list[tuple[torch.Tensor, torch.Tensor]] = []
+        for idx, layer in enumerate(self.decoder.layers):
+            past_kv = None if past_key_values is None else past_key_values[idx]
+            cross_k, cross_v = cross_kv[idx]
+
+            # Self-attention with dynamic KV cache
+            sa_in = layer.norm1(x) if layer.norm_first else x
+            sa = layer.self_attn
+            num_heads = sa.num_heads
+            head_dim = d_model // num_heads
+            qkv = F.linear(sa_in, sa.in_proj_weight, sa.in_proj_bias)
+            q, k_new, v_new = qkv.chunk(3, dim=-1)
+            q = q.view(bsz, q_len, num_heads, head_dim).transpose(1, 2)
+            k_new = k_new.view(bsz, q_len, num_heads, head_dim).transpose(1, 2)
+            v_new = v_new.view(bsz, q_len, num_heads, head_dim).transpose(1, 2)
+            if past_kv is not None:
+                k = torch.cat([past_kv[0], k_new], dim=2)
+                v = torch.cat([past_kv[1], v_new], dim=2)
+            else:
+                k, v = k_new, v_new
+            present_kv.append((k, v))
+
+            sa_out = F.scaled_dot_product_attention(
+                q, k, v, attn_mask=self_attn_mask, dropout_p=0.0
+            )
+            sa_out = sa_out.transpose(1, 2).contiguous().view(bsz, q_len, d_model)
+            sa_out = sa.out_proj(sa_out)
+            x = x + layer.dropout1(sa_out)
+            if not layer.norm_first:
+                x = layer.norm1(x)
+
+            # Cross-attention reusing precomputed static K/V
+            ca_in = layer.norm2(x) if layer.norm_first else x
+            ca = layer.multihead_attn
+            ca_num_heads = ca.num_heads
+            ca_head_dim = d_model // ca_num_heads
+            w_q = ca.in_proj_weight[:d_model]
+            b_q = ca.in_proj_bias[:d_model] if ca.in_proj_bias is not None else None
+            q_ca = (
+                F.linear(ca_in, w_q, b_q)
+                .view(bsz, q_len, ca_num_heads, ca_head_dim)
+                .transpose(1, 2)
+            )
+            ca_out = F.scaled_dot_product_attention(
+                q_ca, cross_k, cross_v, attn_mask=mem_attn_mask, dropout_p=0.0
+            )
+            ca_out = ca_out.transpose(1, 2).contiguous().view(bsz, q_len, d_model)
+            ca_out = ca.out_proj(ca_out)
+            x = x + layer.dropout2(ca_out)
+            if not layer.norm_first:
+                x = layer.norm2(x)
+
+            # Feedforward
+            ff_in = layer.norm3(x) if layer.norm_first else x
+            ff_out = layer.linear2(
+                layer.dropout(layer.activation(layer.linear1(ff_in)))
+            )
+            x = x + layer.dropout3(ff_out)
+            if not layer.norm_first:
+                x = layer.norm3(x)
+
+        if self.decoder.norm is not None:
+            x = self.decoder.norm(x)
+        return x, tuple(present_kv)
+
 
 class Decoder(nn.Module):
     """
@@ -1694,24 +1819,14 @@ class Decoder(nn.Module):
             raise ValueError(f"max_token_len must be between 1 and {self.pos_decoder.pe.shape[1]}.")
 
         # ------------------------------------------------------------
-        # 1) Encoder
+        # 1) Encoder + precomputed static cross-attention K/V
         # ------------------------------------------------------------
         x = self.pos_encoder(desc)
         memory = self.encoder(x)  # [B, S, H]
         memory_key_padding_mask = None  # desc=[B,183,1] 고정 feature라면 보통 None
-
-        # ------------------------------------------------------------
-        # 2) Precompute causal mask (float32 권장)
-        # ------------------------------------------------------------
-        full_tgt_mask = torch.triu(
-            torch.full(
-                (max_token_len, max_token_len),
-                float("-inf"),
-                device=device,
-                dtype=torch.float32,
-            ),
-            diagonal=1,
-        )
+        cross_kv_base = self.decoder.precompute_cross_kv(memory)
+        cached_sample_idx: torch.Tensor | None = None
+        cached_cross_kv: tuple[tuple[torch.Tensor, torch.Tensor], ...] | None = None
 
         def gnmt_lp(lengths: torch.Tensor) -> torch.Tensor:
             # lengths: (B, beam) or (B, beam, V) broadcastable
@@ -1719,83 +1834,111 @@ class Decoder(nn.Module):
             return ((5.0 + lengths.float()) / 6.0).pow(length_penalty_alpha)
 
         # ------------------------------------------------------------
-        # 3) Helper: next_logits
+        # 2) Beam step (incremental KV cache + active-beam compaction)
         # ------------------------------------------------------------
-        def next_logits(seq_flat, mem_flat, mem_pad_mask_flat):
-            # seq_flat: [B*beam, T]
-            Tcur = seq_flat.size(1)
-
-            tgt = self.token_embedding(seq_flat)  # (N, T, H)
-
-            # pos emb: [1,512,256] -> [1,T,H] broadcast
-            pos_emb = self.pos_decoder.pe[:, :Tcur, :].to(
-                device=tgt.device, dtype=tgt.dtype
-            )
-            tgt = tgt + pos_emb
-            tgt = self.pos_decoder.dropout(tgt)
-
-            tgt_mask = full_tgt_mask[:Tcur, :Tcur]  # (T,T) float32
-            tgt_key_padding_mask = seq_flat == self.pad_token  # (N,T) bool
-
-            decoder_kwargs = {
-                "tgt_mask": tgt_mask,
-                "tgt_key_padding_mask": tgt_key_padding_mask,
-            }
-            if mem_pad_mask_flat is not None:
-                decoder_kwargs["memory_key_padding_mask"] = mem_pad_mask_flat
-
-            out = self.decoder(tgt, mem_flat, **decoder_kwargs)  # (N,T,H)
-
-            # 마지막 non-pad 위치
-            valid_mask = seq_flat != self.pad_token
-            lengths = valid_mask.long().sum(dim=1)
-            last_valid_idx = (lengths - 1).clamp_min(0)
-
-            last_out = out[
-                torch.arange(seq_flat.size(0), device=device), last_valid_idx
-            ]
-            return self.output_head(last_out)  # (N,V)
-
-        # ------------------------------------------------------------
-        # 4) Beam step (length penalty + EOS 확장 차단)
-        # ------------------------------------------------------------
-        def beam_step(seqs, scores_raw, lengths, mem_use, mem_pad_mask):
+        def beam_step(
+            seqs,
+            scores_raw,
+            lengths,
+            past_key_values,
+            active_flat,
+            prev_hidden,
+            hidden_history,
+            history_offset,
+            mem_pad_mask,
+        ):
             """
             seqs:      (B, beam, T)
             scores_raw:(B, beam)   누적 logp (penalty 미적용 raw)
             lengths:   (B, beam)   생성 길이(= SOS 제외 토큰 수). EOS 후에는 증가 멈춤.
             """
+            nonlocal cached_sample_idx, cached_cross_kv
             Bmem, beam, Tcur = seqs.shape
             flatN = Bmem * beam
-
             seq_flat = seqs.reshape(flatN, Tcur)
-
-            # expand memory
-            mem_flat = (
-                mem_use.unsqueeze(1)
-                .expand(Bmem, beam, mem_use.size(1), mem_use.size(2))
-                .reshape(flatN, mem_use.size(1), mem_use.size(2))
-            )
-
-            mem_pad_mask_flat = None
-            if mem_pad_mask is not None:
-                mem_pad_mask_flat = (
-                    mem_pad_mask.unsqueeze(1)
-                    .expand(Bmem, beam, mem_pad_mask.size(1))
-                    .reshape(flatN, mem_pad_mask.size(1))
-                )
-
-            logits = next_logits(seq_flat, mem_flat, mem_pad_mask_flat)  # (flatN,V)
 
             # --- EOS 확장 차단 ---
             # 현재 빔이 EOS로 끝났으면, 다음 토큰은 EOS만 가능하게(다른 토큰 확장 불가)
             last_tok = seq_flat[:, -1]
             is_done = last_tok == self.eos_token
-            if is_done.any():
-                logits[is_done, :] = -float("inf")
-                logits[is_done, self.eos_token] = 0.0
 
-            logp = torch.log_softmax(logits / temperature, dim=-1)  # (flatN,V)
+            logp = torch.full(
+                (flatN, V), float("-inf"), device=device, dtype=memory.dtype
+            )
+            if is_done.any():
+                logp[is_done, self.eos_token] = 0.0
+
+            n_active = active_flat.numel()
+            present_kv = None
+            step_hidden = None
+            if n_active > 0:
+                active_seqs = seq_flat.index_select(0, active_flat)  # (n_active, Tcur)
+                active_tokens = active_seqs[:, -1:]  # (n_active, 1)
+
+                tgt = self.token_embedding(active_tokens)  # (n_active, 1, H)
+                pos_emb = self.pos_decoder.pe[:, Tcur - 1 : Tcur, :].to(
+                    device=tgt.device, dtype=tgt.dtype
+                )
+                tgt = self.pos_decoder.dropout(tgt + pos_emb)
+
+                if beam == 1 and n_active == Bmem:
+                    active_cross_kv = cross_kv_base
+                else:
+                    active_sample_idx = active_flat // beam
+                    if (
+                        cached_sample_idx is None
+                        or cached_sample_idx.shape != active_sample_idx.shape
+                        or not torch.equal(cached_sample_idx, active_sample_idx)
+                    ):
+                        cached_cross_kv = tuple(
+                            (
+                                k.index_select(0, active_sample_idx),
+                                v.index_select(0, active_sample_idx),
+                            )
+                            for k, v in cross_kv_base
+                        )
+                        cached_sample_idx = active_sample_idx
+                    active_cross_kv = cached_cross_kv
+
+                active_mem_pad_mask = None
+                if mem_pad_mask is not None:
+                    active_mem_pad_mask = mem_pad_mask.index_select(
+                        0, active_flat // beam
+                    )
+
+                pad_mask = active_seqs == self.pad_token
+                has_pad = bool(pad_mask.any())
+                step_hidden, present_kv = self.decoder.forward_step(
+                    tgt,
+                    cross_kv=active_cross_kv,
+                    past_key_values=past_key_values,
+                    tgt_key_padding_mask=pad_mask if has_pad else None,
+                    memory_key_padding_mask=active_mem_pad_mask,
+                )
+
+                if has_pad:
+                    if hidden_history is not None:
+                        hidden_history = torch.cat([hidden_history, step_hidden], dim=1)
+                    elif prev_hidden is not None:
+                        history_offset = Tcur - 2
+                        hidden_history = torch.cat([prev_hidden, step_hidden], dim=1)
+                    else:
+                        history_offset = 0
+                        hidden_history = step_hidden
+                    valid_lengths = (~pad_mask).long().sum(dim=1)
+                    last_valid_idx = (valid_lengths - 1).clamp_min(0)
+                    last_out = hidden_history[
+                        torch.arange(n_active, device=device),
+                        last_valid_idx - history_offset,
+                    ]
+                else:
+                    hidden_history = None
+                    last_out = step_hidden.squeeze(1)
+
+                active_logits = self.output_head(last_out)  # (n_active, V)
+                active_logp = torch.log_softmax(active_logits / temperature, dim=-1)
+                logp.index_copy_(0, active_flat, active_logp)
+
             logp = logp.view(Bmem, beam, V)  # (B,beam,V)
 
             # 후보 raw score
@@ -1846,29 +1989,120 @@ class Decoder(nn.Module):
             cand_lengths_flat = cand_lengths.view(Bmem, -1)
             new_lengths = cand_lengths_flat.gather(1, topk_idx)  # (B,beam_width)
 
-            return new_seqs, new_scores_raw, new_lengths
+            # Reorder and compact per-layer KV caches for surviving unfinished beams
+            next_active_flat = torch.nonzero(
+                (tok_idx != self.eos_token).reshape(-1), as_tuple=False
+            ).squeeze(-1)
+            if next_active_flat.numel() > 0 and present_kv is not None:
+                parent_flat = (
+                    torch.arange(Bmem, device=device).unsqueeze(1) * beam + beam_idx
+                ).reshape(-1)
+                flat_to_active = torch.full(
+                    (flatN,), -1, dtype=torch.long, device=device
+                )
+                flat_to_active[active_flat] = torch.arange(n_active, device=device)
+                gather_idx = flat_to_active[
+                    parent_flat.index_select(0, next_active_flat)
+                ]
+                is_identity = (
+                    gather_idx.numel() == n_active
+                    and torch.equal(gather_idx, torch.arange(n_active, device=device))
+                )
+                if is_identity:
+                    next_past_kv = present_kv
+                    if hidden_history is not None:
+                        next_hidden_history = hidden_history
+                        next_prev_hidden = None
+                    else:
+                        next_hidden_history = None
+                        next_prev_hidden = step_hidden
+                else:
+                    next_past_kv = tuple(
+                        (k.index_select(0, gather_idx), v.index_select(0, gather_idx))
+                        for k, v in present_kv
+                    )
+                    if hidden_history is not None:
+                        next_hidden_history = hidden_history.index_select(0, gather_idx)
+                        next_prev_hidden = None
+                    else:
+                        next_hidden_history = None
+                        next_prev_hidden = step_hidden.index_select(0, gather_idx)
+            else:
+                next_past_kv = None
+                next_hidden_history = None
+                next_prev_hidden = None
+
+            return (
+                new_seqs,
+                new_scores_raw,
+                new_lengths,
+                next_past_kv,
+                next_active_flat,
+                next_prev_hidden,
+                next_hidden_history,
+                history_offset,
+            )
 
         # ------------------------------------------------------------
-        # 5) Init
+        # 3) Init
         # ------------------------------------------------------------
         seqs = torch.full((B, 1, 1), self.sos_token, dtype=torch.long, device=device)
         scores_raw = torch.zeros((B, 1), device=device)
         lengths = torch.zeros((B, 1), dtype=torch.long, device=device)  # SOS 제외 길이
+        past_key_values = None
+        active_flat = torch.arange(B, dtype=torch.long, device=device)
+        prev_hidden = None
+        hidden_history = None
+        history_offset = 0
 
         # 첫 스텝
-        seqs, scores_raw, lengths = beam_step(
-            seqs, scores_raw, lengths, memory, memory_key_padding_mask
+        (
+            seqs,
+            scores_raw,
+            lengths,
+            past_key_values,
+            active_flat,
+            prev_hidden,
+            hidden_history,
+            history_offset,
+        ) = beam_step(
+            seqs,
+            scores_raw,
+            lengths,
+            past_key_values,
+            active_flat,
+            prev_hidden,
+            hidden_history,
+            history_offset,
+            memory_key_padding_mask,
         )
 
         # ------------------------------------------------------------
-        # 6) Main loop
+        # 4) Main loop
         # ------------------------------------------------------------
         for _ in range(max_token_len - 1):
             # 모든 빔이 EOS로 끝났으면 종료
-            if (seqs[:, :, -1] == self.eos_token).all():
+            if active_flat.numel() == 0:
                 break
-            seqs, scores_raw, lengths = beam_step(
-                seqs, scores_raw, lengths, memory, memory_key_padding_mask
+            (
+                seqs,
+                scores_raw,
+                lengths,
+                past_key_values,
+                active_flat,
+                prev_hidden,
+                hidden_history,
+                history_offset,
+            ) = beam_step(
+                seqs,
+                scores_raw,
+                lengths,
+                past_key_values,
+                active_flat,
+                prev_hidden,
+                hidden_history,
+                history_offset,
+                memory_key_padding_mask,
             )
 
         # ------------------------------------------------------------

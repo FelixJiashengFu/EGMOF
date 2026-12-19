@@ -20,10 +20,11 @@
 //! The decoder is abstracted behind [`StepModel`] so the search itself can be unit-tested
 //! without ONNX Runtime.
 
+use std::borrow::Cow;
 use std::cmp::Ordering;
 
 use anyhow::{bail, Context, Result};
-use ort::session::Session;
+use ort::session::{Session, SessionInputValue};
 use ort::value::TensorRef;
 
 use crate::metadata::Metadata;
@@ -49,22 +50,137 @@ pub trait StepModel {
     /// Returns, for each row, the logits at index (number of non-`[PAD]` tokens − 1), as
     /// Python's `next_logits` does; row-major `[rows.len(), vocab]`.
     fn next_logits(&mut self, rows: &[usize], tgt: &[i64], cur_len: usize) -> Result<Vec<f32>>;
+
+    /// Notify a stateful model of surviving unfinished beams after each beam-search step.
+    /// `parents[new_beam]` is `Some(old_beam)` for each surviving live beam slot, or `None`
+    /// for finished/placeholder slots.
+    fn reorder_beams(&mut self, _parents: &[Option<usize>]) -> Result<()> {
+        Ok(())
+    }
 }
 
-/// ONNX implementation: `desc2mof_encoder.onnx` once, then `desc2mof_decoder.onnx` per step,
-/// fed only the beams that are still alive.
-pub struct OnnxStepModel<'s> {
-    decoder: &'s mut Session,
+/// Number of precomputed cross-attention layers exported by `desc2mof_encoder.onnx`
+/// (`0` for legacy stateless encoders that output only `"memory"`).
+pub(crate) fn detect_encoder_cross_kv_layers(encoder: &Session) -> Result<usize> {
+    let inputs = encoder.inputs();
+    let outputs = encoder.outputs();
+    if inputs.len() != 1 || inputs[0].name() != "desc" {
+        bail!(
+            "desc2mof encoder must have ONNX input [\"desc\"], got {:?}",
+            inputs.iter().map(|i| i.name()).collect::<Vec<_>>(),
+        );
+    }
+    let has_output = |name: &str| outputs.iter().any(|o| o.name() == name);
+    if outputs.len() == 1 && has_output("memory") {
+        return Ok(0);
+    }
+    if outputs.len() >= 3 && (outputs.len() - 1).is_multiple_of(2) && has_output("memory") {
+        let num_layers = (outputs.len() - 1) / 2;
+        if (0..num_layers).all(|l| {
+            has_output(&format!("cross_key_{l}")) && has_output(&format!("cross_value_{l}"))
+        }) {
+            return Ok(num_layers);
+        }
+    }
+    bail!(
+        "desc2mof encoder has unsupported ONNX outputs: {:?}",
+        outputs.iter().map(|o| o.name()).collect::<Vec<_>>(),
+    );
+}
+
+/// Number of transformer layers in a KV-cached `desc2mof_decoder.onnx`, or `None` if it is
+/// a legacy stateless decoder (`["memory", "target_input"] -> ["logits"]`).
+pub(crate) fn detect_kv_cache_layers(decoder: &Session) -> Result<Option<usize>> {
+    let inputs = decoder.inputs();
+    let outputs = decoder.outputs();
+    let has_input = |name: &str| inputs.iter().any(|i| i.name() == name);
+    let has_output = |name: &str| outputs.iter().any(|o| o.name() == name);
+
+    if inputs.len() == 2
+        && has_input("memory")
+        && has_input("target_input")
+        && outputs.len() == 1
+        && has_output("logits")
+    {
+        return Ok(None);
+    }
+
+    if inputs.len() >= 6
+        && (inputs.len() - 2).is_multiple_of(4)
+        && has_input("target_input")
+        && has_input("key_padding_mask")
+        && has_output("logits")
+    {
+        let num_layers = (inputs.len() - 2) / 4;
+        if outputs.len() == 1 + 2 * num_layers
+            && (0..num_layers).all(|l| {
+                has_input(&format!("cross_key_{l}"))
+                    && has_input(&format!("cross_value_{l}"))
+                    && has_input(&format!("past_key_{l}"))
+                    && has_input(&format!("past_value_{l}"))
+                    && has_output(&format!("present_key_{l}"))
+                    && has_output(&format!("present_value_{l}"))
+            })
+        {
+            return Ok(Some(num_layers));
+        }
+    }
+
+    bail!(
+        "desc2mof decoder has unsupported ONNX signature (inputs: {:?}, outputs: {:?})",
+        inputs.iter().map(|i| i.name()).collect::<Vec<_>>(),
+        outputs.iter().map(|o| o.name()).collect::<Vec<_>>(),
+    );
+}
+
+struct StatelessState {
     memory: Vec<f32>,
     mem_stride: usize,
     seq_len: usize,
     hidden: usize,
+    cached_rows: Vec<usize>,
+    cached_memory: Vec<f32>,
+}
+
+struct KvCacheState {
+    num_layers: usize,
+    num_samples: usize,
+    num_heads: usize,
+    src_seq_len: usize,
+    head_dim: usize,
+    cross_stride: usize,
+    cross_keys: Vec<Vec<f32>>,
+    cross_values: Vec<Vec<f32>>,
+    cached_rows: Vec<usize>,
+    cached_cross_keys: Vec<Vec<f32>>,
+    cached_cross_values: Vec<Vec<f32>>,
+    past_len: usize,
+    active_rows: Vec<usize>,
+    past_keys: Vec<Vec<f32>>,
+    past_values: Vec<Vec<f32>>,
+    last_rows: Vec<usize>,
+    present_keys: Vec<Vec<f32>>,
+    present_values: Vec<Vec<f32>>,
+    prev_logits: Vec<f32>,
+    logits_history: Option<Vec<Vec<f32>>>,
+    history_offset: usize,
+}
+
+enum DecoderState {
+    Stateless(StatelessState),
+    KvCache(Box<KvCacheState>),
+}
+
+/// ONNX implementation: `desc2mof_encoder.onnx` once, then `desc2mof_decoder.onnx` per step,
+/// fed only the beams that are still alive. Supports both dynamic KV-cached and legacy
+/// stateless ONNX bundles.
+pub struct OnnxStepModel<'s> {
+    decoder: &'s mut Session,
+    state: DecoderState,
     beam_width: usize,
     vocab: usize,
     pad: i64,
     max_positions: usize,
-    cached_rows: Vec<usize>,
-    cached_memory: Vec<f32>,
 }
 
 impl<'s> OnnxStepModel<'s> {
@@ -80,37 +196,147 @@ impl<'s> OnnxStepModel<'s> {
         if num_samples == 0 || beam_width == 0 || dim == 0 {
             bail!("encoder requires a positive sample count, descriptor dimension and beam width");
         }
+        let enc_layers = detect_encoder_cross_kv_layers(encoder)?;
+        let dec_layers = detect_kv_cache_layers(decoder)?;
         let enc_in = TensorRef::from_array_view(([num_samples, dim, 1usize], desc_scaled))
             .context("invalid desc2mof encoder input")?;
         let enc_out = encoder
             .run(ort::inputs!["desc" => enc_in])
             .context("desc2mof encoder inference failed")?;
-        let (shape, mem) = enc_out
-            .get("memory")
-            .context("desc2mof encoder output 'memory' is missing")?
-            .try_extract_tensor::<f32>()
-            .context("desc2mof encoder memory must be float32")?;
-        if shape.len() != 3 || shape[0] as usize != num_samples || shape[1] <= 0 || shape[2] <= 0 {
-            bail!("desc2mof encoder returned shape {shape:?}, expected [{num_samples}, S, H]");
-        }
-        let (seq_len, hidden) = (shape[1] as usize, shape[2] as usize);
-        let mem_stride = seq_len
-            .checked_mul(hidden)
-            .context("desc2mof encoder memory shape is too large")?;
+
+        let state = match dec_layers {
+            Some(num_layers) => {
+                if enc_layers != num_layers {
+                    bail!(
+                        "desc2mof decoder expects {num_layers} precomputed cross-attention layers, \
+                         but encoder provides {enc_layers}"
+                    );
+                }
+                let mut cross_keys = Vec::with_capacity(num_layers);
+                let mut cross_values = Vec::with_capacity(num_layers);
+                let mut dims: Option<(usize, usize, usize)> = None;
+                for l in 0..num_layers {
+                    let k_name = format!("cross_key_{l}");
+                    let v_name = format!("cross_value_{l}");
+                    let (k_shape, k_data) = enc_out
+                        .get(k_name.as_str())
+                        .with_context(|| format!("desc2mof encoder output '{k_name}' is missing"))?
+                        .try_extract_tensor::<f32>()
+                        .with_context(|| format!("desc2mof encoder '{k_name}' must be float32"))?;
+                    let (v_shape, v_data) = enc_out
+                        .get(v_name.as_str())
+                        .with_context(|| format!("desc2mof encoder output '{v_name}' is missing"))?
+                        .try_extract_tensor::<f32>()
+                        .with_context(|| format!("desc2mof encoder '{v_name}' must be float32"))?;
+                    if k_shape.len() != 4
+                        || k_shape.as_ref() != v_shape.as_ref()
+                        || k_shape[0] as usize != num_samples
+                        || k_shape[1] <= 0
+                        || k_shape[2] <= 0
+                        || k_shape[3] <= 0
+                    {
+                        bail!(
+                            "desc2mof encoder '{k_name}' returned shape {k_shape:?}, \
+                             expected [{num_samples}, H, S, D]"
+                        );
+                    }
+                    let layer_dims = (
+                        k_shape[1] as usize,
+                        k_shape[2] as usize,
+                        k_shape[3] as usize,
+                    );
+                    if let Some(expected) = dims {
+                        if layer_dims != expected {
+                            bail!(
+                                "desc2mof encoder '{k_name}' shape mismatch: got {layer_dims:?}, \
+                                 expected {expected:?}"
+                            );
+                        }
+                    } else {
+                        dims = Some(layer_dims);
+                    }
+                    cross_keys.push(k_data.to_vec());
+                    cross_values.push(v_data.to_vec());
+                }
+                let (num_heads, src_seq_len, head_dim) =
+                    dims.context("missing cross-attention layers")?;
+                let cross_stride = num_heads
+                    .checked_mul(src_seq_len)
+                    .and_then(|v| v.checked_mul(head_dim))
+                    .context("desc2mof cross-attention shape is too large")?;
+                DecoderState::KvCache(Box::new(KvCacheState {
+                    num_layers,
+                    num_samples,
+                    num_heads,
+                    src_seq_len,
+                    head_dim,
+                    cross_stride,
+                    cross_keys,
+                    cross_values,
+                    cached_rows: Vec::new(),
+                    cached_cross_keys: vec![Vec::new(); num_layers],
+                    cached_cross_values: vec![Vec::new(); num_layers],
+                    past_len: 0,
+                    active_rows: Vec::new(),
+                    past_keys: vec![Vec::new(); num_layers],
+                    past_values: vec![Vec::new(); num_layers],
+                    last_rows: Vec::new(),
+                    present_keys: vec![Vec::new(); num_layers],
+                    present_values: vec![Vec::new(); num_layers],
+                    prev_logits: Vec::new(),
+                    logits_history: None,
+                    history_offset: 0,
+                }))
+            }
+            None => {
+                let (shape, mem) = enc_out
+                    .get("memory")
+                    .context("desc2mof encoder output 'memory' is missing")?
+                    .try_extract_tensor::<f32>()
+                    .context("desc2mof encoder memory must be float32")?;
+                if shape.len() != 3
+                    || shape[0] as usize != num_samples
+                    || shape[1] <= 0
+                    || shape[2] <= 0
+                {
+                    bail!(
+                        "desc2mof encoder returned shape {shape:?}, expected [{num_samples}, S, H]"
+                    );
+                }
+                let (seq_len, hidden) = (shape[1] as usize, shape[2] as usize);
+                let mem_stride = seq_len
+                    .checked_mul(hidden)
+                    .context("desc2mof encoder memory shape is too large")?;
+                DecoderState::Stateless(StatelessState {
+                    memory: mem.to_vec(),
+                    mem_stride,
+                    seq_len,
+                    hidden,
+                    cached_rows: Vec::new(),
+                    cached_memory: Vec::new(),
+                })
+            }
+        };
+
         Ok(Self {
             decoder,
-            memory: mem.to_vec(),
-            mem_stride,
-            seq_len,
-            hidden,
+            state,
             beam_width,
             vocab,
             pad,
             max_positions: meta.decoder_max_positions.unwrap_or(DECODER_MAX_POSITIONS),
-            cached_rows: Vec::new(),
-            cached_memory: Vec::new(),
         })
     }
+
+    pub fn is_kv_cached(&self) -> bool {
+        matches!(self.state, DecoderState::KvCache(_))
+    }
+}
+
+fn find_row_index(rows: &[usize], target: usize) -> Option<usize> {
+    rows.binary_search(&target)
+        .ok()
+        .or_else(|| rows.iter().position(|&r| r == target))
 }
 
 impl StepModel for OnnxStepModel<'_> {
@@ -126,62 +352,343 @@ impl StepModel for OnnxStepModel<'_> {
                 tgt.len()
             );
         }
-        // Re-gather encoder memory only when the set of live beams changes.
-        if self.cached_rows != rows {
-            self.cached_memory.clear();
-            self.cached_rows.clear();
-            let len = n
-                .checked_mul(self.mem_stride)
-                .context("desc2mof memory batch is too large")?;
-            self.cached_memory
-                .try_reserve(len)
-                .context("cannot allocate desc2mof memory batch")?;
-            for &r in rows {
-                let s = r / self.beam_width;
-                if s >= self.memory.len() / self.mem_stride {
-                    bail!("beam row {r} is outside the desc2mof encoder batch");
+
+        match &mut self.state {
+            DecoderState::Stateless(st) => {
+                // Re-gather encoder memory only when the set of live beams changes.
+                if st.cached_rows != rows {
+                    st.cached_memory.clear();
+                    st.cached_rows.clear();
+                    let len = n
+                        .checked_mul(st.mem_stride)
+                        .context("desc2mof memory batch is too large")?;
+                    st.cached_memory
+                        .try_reserve(len)
+                        .context("cannot allocate desc2mof memory batch")?;
+                    for &r in rows {
+                        let s = r / self.beam_width;
+                        if s >= st.memory.len() / st.mem_stride {
+                            bail!("beam row {r} is outside the desc2mof encoder batch");
+                        }
+                        st.cached_memory.extend_from_slice(
+                            &st.memory[s * st.mem_stride..(s + 1) * st.mem_stride],
+                        );
+                    }
+                    st.cached_rows.extend_from_slice(rows);
                 }
-                self.cached_memory.extend_from_slice(
-                    &self.memory[s * self.mem_stride..(s + 1) * self.mem_stride],
-                );
+                let mem = TensorRef::from_array_view((
+                    [n, st.seq_len, st.hidden],
+                    st.cached_memory.as_slice(),
+                ))
+                .context("invalid desc2mof decoder memory")?;
+                let ids = tgt;
+                let tgt = TensorRef::from_array_view(([n, cur_len], tgt))
+                    .context("invalid desc2mof decoder prefixes")?;
+                let out = self
+                    .decoder
+                    .run(ort::inputs!["memory" => mem, "target_input" => tgt])
+                    .context("desc2mof decoder inference failed")?;
+                let (shape, logits) = out
+                    .get("logits")
+                    .context("desc2mof decoder output 'logits' is missing")?
+                    .try_extract_tensor::<f32>()
+                    .context("desc2mof decoder logits must be float32")?;
+                let vocab = self.vocab;
+                if shape.as_ref() == [n as i64, vocab as i64] {
+                    return Ok(logits.to_vec());
+                }
+                if shape.as_ref() != [n as i64, cur_len as i64, vocab as i64] {
+                    bail!("desc2mof decoder returned shape {shape:?}, expected [{n}, {vocab}] or [{n}, {cur_len}, {vocab}]");
+                }
+                let mut last = Vec::with_capacity(n * vocab);
+                for i in 0..n {
+                    let row = &ids[i * cur_len..(i + 1) * cur_len];
+                    let pos = row.iter().filter(|&&t| t != self.pad).count().max(1) - 1;
+                    let off = (i * cur_len + pos) * vocab;
+                    last.extend_from_slice(&logits[off..off + vocab]);
+                }
+                Ok(last)
             }
-            self.cached_rows.extend_from_slice(rows);
+            DecoderState::KvCache(kv) => {
+                if cur_len != kv.past_len + 1 {
+                    bail!(
+                        "KV-cached decoder expected step length {}, got {cur_len}",
+                        kv.past_len + 1
+                    );
+                }
+
+                // Re-gather static cross-attention K/V only when the set of live beams changes.
+                if kv.cached_rows != rows {
+                    kv.cached_rows.clear();
+                    let len = n
+                        .checked_mul(kv.cross_stride)
+                        .context("desc2mof cross-attention batch is too large")?;
+                    for l in 0..kv.num_layers {
+                        kv.cached_cross_keys[l].clear();
+                        kv.cached_cross_values[l].clear();
+                        kv.cached_cross_keys[l]
+                            .try_reserve(len)
+                            .context("cannot allocate cross_key batch")?;
+                        kv.cached_cross_values[l]
+                            .try_reserve(len)
+                            .context("cannot allocate cross_value batch")?;
+                    }
+                    for &r in rows {
+                        let s = r / self.beam_width;
+                        if s >= kv.num_samples {
+                            bail!("beam row {r} is outside the desc2mof encoder batch");
+                        }
+                        let off = s * kv.cross_stride;
+                        for l in 0..kv.num_layers {
+                            kv.cached_cross_keys[l]
+                                .extend_from_slice(&kv.cross_keys[l][off..off + kv.cross_stride]);
+                            kv.cached_cross_values[l]
+                                .extend_from_slice(&kv.cross_values[l][off..off + kv.cross_stride]);
+                        }
+                    }
+                    kv.cached_rows.extend_from_slice(rows);
+                }
+
+                // Align past_keys/past_values with `rows` when past_len > 0.
+                let mut gathered_past_k: Vec<Vec<f32>> = Vec::new();
+                let mut gathered_past_v: Vec<Vec<f32>> = Vec::new();
+                let use_gathered_past = kv.past_len > 0 && kv.active_rows != rows;
+                if use_gathered_past {
+                    let stride = kv.num_heads * kv.past_len * kv.head_dim;
+                    gathered_past_k.resize_with(kv.num_layers, || Vec::with_capacity(n * stride));
+                    gathered_past_v.resize_with(kv.num_layers, || Vec::with_capacity(n * stride));
+                    for &r in rows {
+                        let idx = find_row_index(&kv.active_rows, r)
+                            .with_context(|| format!("missing KV cache entry for beam row {r}"))?;
+                        let off = idx * stride;
+                        for l in 0..kv.num_layers {
+                            gathered_past_k[l]
+                                .extend_from_slice(&kv.past_keys[l][off..off + stride]);
+                            gathered_past_v[l]
+                                .extend_from_slice(&kv.past_values[l][off..off + stride]);
+                        }
+                    }
+                }
+
+                let token_ids: Vec<i64> = (0..n).map(|i| tgt[i * cur_len + cur_len - 1]).collect();
+                let key_padding_mask: Vec<bool> = tgt.iter().map(|&t| t == self.pad).collect();
+
+                let mut inputs: Vec<(Cow<'static, str>, SessionInputValue<'_>)> =
+                    Vec::with_capacity(2 + 4 * kv.num_layers);
+                inputs.push((
+                    Cow::Borrowed("target_input"),
+                    TensorRef::from_array_view(([n, 1usize], token_ids.as_slice()))
+                        .context("invalid desc2mof decoder token input")?
+                        .into(),
+                ));
+                inputs.push((
+                    Cow::Borrowed("key_padding_mask"),
+                    TensorRef::from_array_view(([n, cur_len], key_padding_mask.as_slice()))
+                        .context("invalid desc2mof decoder key_padding_mask")?
+                        .into(),
+                ));
+                let empty_f32: &[f32] = &[];
+                for l in 0..kv.num_layers {
+                    let past_k_slice = if kv.past_len == 0 {
+                        empty_f32
+                    } else if use_gathered_past {
+                        gathered_past_k[l].as_slice()
+                    } else {
+                        kv.past_keys[l].as_slice()
+                    };
+                    let past_v_slice = if kv.past_len == 0 {
+                        empty_f32
+                    } else if use_gathered_past {
+                        gathered_past_v[l].as_slice()
+                    } else {
+                        kv.past_values[l].as_slice()
+                    };
+                    inputs.push((
+                        Cow::Owned(format!("cross_key_{l}")),
+                        TensorRef::from_array_view((
+                            [n, kv.num_heads, kv.src_seq_len, kv.head_dim],
+                            kv.cached_cross_keys[l].as_slice(),
+                        ))
+                        .context("invalid desc2mof cross_key input")?
+                        .into(),
+                    ));
+                    inputs.push((
+                        Cow::Owned(format!("cross_value_{l}")),
+                        TensorRef::from_array_view((
+                            [n, kv.num_heads, kv.src_seq_len, kv.head_dim],
+                            kv.cached_cross_values[l].as_slice(),
+                        ))
+                        .context("invalid desc2mof cross_value input")?
+                        .into(),
+                    ));
+                    inputs.push((
+                        Cow::Owned(format!("past_key_{l}")),
+                        TensorRef::from_array_view((
+                            [n, kv.num_heads, kv.past_len, kv.head_dim],
+                            past_k_slice,
+                        ))
+                        .context("invalid desc2mof past_key input")?
+                        .into(),
+                    ));
+                    inputs.push((
+                        Cow::Owned(format!("past_value_{l}")),
+                        TensorRef::from_array_view((
+                            [n, kv.num_heads, kv.past_len, kv.head_dim],
+                            past_v_slice,
+                        ))
+                        .context("invalid desc2mof past_value input")?
+                        .into(),
+                    ));
+                }
+
+                let out = self
+                    .decoder
+                    .run(inputs)
+                    .context("desc2mof KV-cached decoder inference failed")?;
+                let (shape, logits_slice) = out
+                    .get("logits")
+                    .context("desc2mof decoder output 'logits' is missing")?
+                    .try_extract_tensor::<f32>()
+                    .context("desc2mof decoder logits must be float32")?;
+                let vocab = self.vocab;
+                if shape.as_ref() != [n as i64, vocab as i64] {
+                    bail!(
+                        "desc2mof KV-cached decoder returned logits shape {shape:?}, \
+                         expected [{n}, {vocab}]"
+                    );
+                }
+                let logits = logits_slice.to_vec();
+
+                for l in 0..kv.num_layers {
+                    let pk_name = format!("present_key_{l}");
+                    let pv_name = format!("present_value_{l}");
+                    let (pk_shape, pk_data) = out
+                        .get(pk_name.as_str())
+                        .with_context(|| format!("desc2mof decoder output '{pk_name}' is missing"))?
+                        .try_extract_tensor::<f32>()
+                        .with_context(|| format!("desc2mof decoder '{pk_name}' must be float32"))?;
+                    let (pv_shape, pv_data) = out
+                        .get(pv_name.as_str())
+                        .with_context(|| format!("desc2mof decoder output '{pv_name}' is missing"))?
+                        .try_extract_tensor::<f32>()
+                        .with_context(|| format!("desc2mof decoder '{pv_name}' must be float32"))?;
+                    let expected_kv_shape = [
+                        n as i64,
+                        kv.num_heads as i64,
+                        cur_len as i64,
+                        kv.head_dim as i64,
+                    ];
+                    if pk_shape.as_ref() != expected_kv_shape
+                        || pv_shape.as_ref() != expected_kv_shape
+                    {
+                        bail!(
+                            "desc2mof decoder '{pk_name}'/'{pv_name}' returned shapes \
+                             {pk_shape:?}/{pv_shape:?}, expected {expected_kv_shape:?}"
+                        );
+                    }
+                    kv.present_keys[l] = pk_data.to_vec();
+                    kv.present_values[l] = pv_data.to_vec();
+                }
+                kv.last_rows.clear();
+                kv.last_rows.extend_from_slice(rows);
+                kv.past_len = cur_len;
+
+                let any_pad = key_padding_mask.iter().any(|&b| b);
+                if !any_pad {
+                    kv.logits_history = None;
+                    kv.prev_logits = logits.clone();
+                    return Ok(logits);
+                }
+
+                // Interior [PAD] emitted by a live beam: maintain per-beam logits history from
+                // history_offset so we return logits at index (non-PAD count - 1), matching Python.
+                if kv.logits_history.is_none() {
+                    let mut history = Vec::with_capacity(n);
+                    if cur_len >= 2 && kv.prev_logits.len() == n * vocab {
+                        kv.history_offset = cur_len - 2;
+                        for i in 0..n {
+                            let mut entry = Vec::with_capacity(2 * vocab);
+                            entry.extend_from_slice(&kv.prev_logits[i * vocab..(i + 1) * vocab]);
+                            entry.extend_from_slice(&logits[i * vocab..(i + 1) * vocab]);
+                            history.push(entry);
+                        }
+                    } else {
+                        kv.history_offset = 0;
+                        for i in 0..n {
+                            history.push(logits[i * vocab..(i + 1) * vocab].to_vec());
+                        }
+                    }
+                    kv.logits_history = Some(history);
+                } else if let Some(history) = &mut kv.logits_history {
+                    for (i, entry) in history.iter_mut().enumerate().take(n) {
+                        entry.extend_from_slice(&logits[i * vocab..(i + 1) * vocab]);
+                    }
+                }
+
+                let history = kv.logits_history.as_ref().unwrap();
+                let mut selected = Vec::with_capacity(n * vocab);
+                for (i, entry) in history.iter().enumerate().take(n) {
+                    let row = &tgt[i * cur_len..(i + 1) * cur_len];
+                    let pos = row.iter().filter(|&&t| t != self.pad).count().max(1) - 1;
+                    let rel = pos
+                        .checked_sub(kv.history_offset)
+                        .context("invalid logits history offset")?;
+                    let off = rel * vocab;
+                    selected.extend_from_slice(&entry[off..off + vocab]);
+                }
+                Ok(selected)
+            }
         }
-        let mem = TensorRef::from_array_view((
-            [n, self.seq_len, self.hidden],
-            self.cached_memory.as_slice(),
-        ))
-        .context("invalid desc2mof decoder memory")?;
-        let ids = tgt;
-        let tgt = TensorRef::from_array_view(([n, cur_len], tgt))
-            .context("invalid desc2mof decoder prefixes")?;
-        let out = self
-            .decoder
-            .run(ort::inputs!["memory" => mem, "target_input" => tgt])
-            .context("desc2mof decoder inference failed")?;
-        let (shape, logits) = out
-            .get("logits")
-            .context("desc2mof decoder output 'logits' is missing")?
-            .try_extract_tensor::<f32>()
-            .context("desc2mof decoder logits must be float32")?;
-        let vocab = self.vocab;
-        if shape.as_ref() == [n as i64, vocab as i64] {
-            return Ok(logits.to_vec());
+    }
+
+    fn reorder_beams(&mut self, parents: &[Option<usize>]) -> Result<()> {
+        let DecoderState::KvCache(kv) = &mut self.state else {
+            return Ok(());
+        };
+        let mut new_active_rows = Vec::new();
+        let mut parent_indices = Vec::new();
+        for (new_beam, parent_opt) in parents.iter().enumerate() {
+            if let Some(parent) = *parent_opt {
+                let compact = find_row_index(&kv.last_rows, parent).with_context(|| {
+                    format!("cannot reorder KV cache: parent beam {parent} was not active")
+                })?;
+                new_active_rows.push(new_beam);
+                parent_indices.push(compact);
+            }
         }
-        if shape.as_ref() != [n as i64, cur_len as i64, vocab as i64] {
-            bail!("desc2mof decoder returned shape {shape:?}, expected [{n}, {vocab}] or [{n}, {cur_len}, {vocab}]");
+
+        let n_next = new_active_rows.len();
+        let kv_stride = kv.num_heads * kv.past_len * kv.head_dim;
+        for l in 0..kv.num_layers {
+            kv.past_keys[l].clear();
+            kv.past_values[l].clear();
+            kv.past_keys[l].reserve(n_next * kv_stride);
+            kv.past_values[l].reserve(n_next * kv_stride);
+            for &compact in &parent_indices {
+                let off = compact * kv_stride;
+                kv.past_keys[l].extend_from_slice(&kv.present_keys[l][off..off + kv_stride]);
+                kv.past_values[l].extend_from_slice(&kv.present_values[l][off..off + kv_stride]);
+            }
         }
-        // [n, cur_len, vocab] → one position per row. Like Python's `next_logits`, read the
-        // output at index (number of non-[PAD] tokens − 1). Without a [PAD] in the row this is
-        // the last position; the exported decoder also masks [PAD] keys, as Python does.
-        let mut last = Vec::with_capacity(n * vocab);
-        for i in 0..n {
-            let row = &ids[i * cur_len..(i + 1) * cur_len];
-            let pos = row.iter().filter(|&&t| t != self.pad).count().max(1) - 1;
-            let off = (i * cur_len + pos) * vocab;
-            last.extend_from_slice(&logits[off..off + vocab]);
+
+        if let Some(history) = kv.logits_history.take() {
+            let mut next_history = Vec::with_capacity(n_next);
+            for &compact in &parent_indices {
+                next_history.push(history[compact].clone());
+            }
+            kv.logits_history = Some(next_history);
+        } else if !kv.prev_logits.is_empty() {
+            let vocab = self.vocab;
+            let mut next_prev = Vec::with_capacity(n_next * vocab);
+            for &compact in &parent_indices {
+                let off = compact * vocab;
+                next_prev.extend_from_slice(&kv.prev_logits[off..off + vocab]);
+            }
+            kv.prev_logits = next_prev;
         }
-        Ok(last)
+
+        kv.active_rows = new_active_rows;
+        Ok(())
     }
 }
 
@@ -374,6 +881,7 @@ pub fn beam_search_with_options<M: StepModel>(
         let mut new_lens = Vec::with_capacity(n_beams);
         let mut new_fin = Vec::with_capacity(n_beams);
         let mut new_prefixes = Vec::with_capacity(n_beams);
+        let mut parents = Vec::with_capacity(n_beams);
 
         for s in 0..num_samples {
             cands.clear();
@@ -460,6 +968,7 @@ pub fn beam_search_with_options<M: StepModel>(
                         new_lens.push(c.len);
                         new_fin.push(c.finished);
                         new_prefixes.push(c.prefix);
+                        parents.push((!c.finished).then_some(c.parent));
                     }
                     None => {
                         // A constrained or model-masked row can have fewer than k choices.
@@ -471,6 +980,7 @@ pub fn beam_search_with_options<M: StepModel>(
                         new_lens.push(0);
                         new_fin.push(true);
                         new_prefixes.push(None);
+                        parents.push(None);
                     }
                 }
             }
@@ -480,6 +990,7 @@ pub fn beam_search_with_options<M: StepModel>(
         lens = new_lens;
         finished = new_fin;
         prefixes = new_prefixes;
+        model.reorder_beams(&parents)?;
     }
     Ok(seqs)
 }
@@ -590,5 +1101,93 @@ mod tests {
         assert_eq!(penalized_score(-3.0, 4, 0.0), -3.0);
         let expect = -3.0 / (9.0f32 / 6.0).powf(0.6);
         assert!((penalized_score(-3.0, 4, 0.6) - expect).abs() < 1e-6);
+    }
+
+    #[test]
+    fn reorder_beams_notifies_stateful_step_model() {
+        struct RecordingModel {
+            vocab: usize,
+            eos: i64,
+            calls: Vec<(Vec<usize>, usize)>,
+            reorders: Vec<Vec<Option<usize>>>,
+        }
+
+        impl StepModel for RecordingModel {
+            fn next_logits(
+                &mut self,
+                rows: &[usize],
+                _tgt: &[i64],
+                cur_len: usize,
+            ) -> Result<Vec<f32>> {
+                self.calls.push((rows.to_vec(), cur_len));
+                let mut logits = vec![-10.0f32; rows.len() * self.vocab];
+                for (i, &r) in rows.iter().enumerate() {
+                    let row = &mut logits[i * self.vocab..(i + 1) * self.vocab];
+                    if cur_len == 1 {
+                        // Step 0: prefer tokens 4 and 5
+                        row[4] = 2.0;
+                        row[5] = 1.0;
+                    } else if cur_len == 2 && r == 0 {
+                        // Step 1: beam 0 emits EOS, beam 1 stays alive
+                        row[self.eos as usize] = 5.0;
+                    } else {
+                        row[6] = 3.0;
+                    }
+                }
+                Ok(logits)
+            }
+
+            fn reorder_beams(&mut self, parents: &[Option<usize>]) -> Result<()> {
+                self.reorders.push(parents.to_vec());
+                Ok(())
+            }
+        }
+
+        let meta_json = serde_json::json!({
+            "vocab_size": 10,
+            "vocab_decode": ["[PAD]", "[SOS]", "[EOS]", "[SEP]", "a", "b", "c", "d", "e", "f"],
+            "special_tokens": {"pad": 0, "sos": 1, "eos": 2, "sep": 3},
+            "ranges": {
+                "topo_start": 4, "topo_end": 5,
+                "node_start": 5, "node_end": 6,
+                "edge_start": 6, "edge_end": 7,
+                "selfies_start": 7, "selfies_end": 8,
+                "cn_start": 8, "cn_end": 10
+            },
+            "lr_token_id": 7,
+            "topo_cn_dict": {},
+            "bb_cn_dict": {},
+            "desc2mof_mean": [0.0],
+            "desc2mof_std": [1.0],
+            "prop2desc_scaler": {"mode": "standard", "mean": [0.0], "std": [1.0], "target_mean": 0.0, "target_std": 1.0},
+            "sk_scaler": {"mode": "standard", "mean": [0.0], "std": [1.0], "target_mean": 0.0, "target_std": 1.0},
+            "feature_importances": [1.0],
+            "diffusion": {"timestep": 2, "scheduler_mode": "linear", "beta_start": 0.01, "beta_end": 0.02, "padded_dim": 1},
+            "bb2selfies": {},
+            "selfies2bb": {}
+        });
+        let meta: Metadata = serde_json::from_value(meta_json).unwrap();
+        let cfg = BeamConfig {
+            beam_width: 2,
+            temperature: 1.0,
+            max_len: 3,
+            length_penalty_alpha: 0.0,
+        };
+        let mut model = RecordingModel {
+            vocab: 10,
+            eos: 2,
+            calls: Vec::new(),
+            reorders: Vec::new(),
+        };
+        let seqs = beam_search(&mut model, 1, &cfg, &meta).unwrap();
+        assert_eq!(seqs.len(), 2);
+        // Step 0: only beam 0 active -> spawns 2 live beams both from parent 0
+        assert_eq!(model.calls[0], (vec![0], 1));
+        assert_eq!(model.reorders[0], vec![Some(0), Some(0)]);
+        // Step 1: beams 0 and 1 active; beam 0 emits EOS -> slot 0 becomes None (finished), slot 1 stays Some(1)
+        assert_eq!(model.calls[1], (vec![0, 1], 2));
+        assert_eq!(model.reorders[1], vec![None, Some(1)]);
+        // Step 2: only beam 1 is queried
+        assert_eq!(model.calls[2], (vec![1], 3));
     }
 }

@@ -22,8 +22,11 @@ jobs:
 
       - name: Run ruff lint
         run: |
-          uv run --no-project --with ruff ruff check --select E9,F63,F7 src tests
-          uv run --no-project --with ruff ruff check tests src/egmof/cli.py main.py
+          uv run --no-project --with ruff ruff check --select E9,F63,F7 src tests scripts/build_reading_pages.py scripts/check_docs_a11y.py
+          uv run --no-project --with ruff ruff check tests src/egmof/cli.py main.py scripts/build_reading_pages.py scripts/check_docs_a11y.py
+
+      - name: Check docs accessibility
+        run: python scripts/check_docs_a11y.py
 
       - name: Install EGMOF and CPU PyTorch
         run: |

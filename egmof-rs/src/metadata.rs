@@ -619,4 +619,38 @@ mod tests {
         m.decoder_max_positions = Some(0);
         assert!(m.check().is_err(), "decoder capacity must be positive");
     }
+
+    #[test]
+    fn metadata_rejects_oversized_diffusion_timestep() {
+        use crate::diffusion::MAX_TIMESTEP;
+
+        let make_json = |timestep: usize| {
+            let sc = serde_json::json!({"mode": "standard", "mean": [10.0, 0.0], "std": [2.0, 0.0],
+                                        "target_mean": 0.0, "target_std": 1.0});
+            serde_json::json!({
+                "vocab_size": 4, "vocab_decode": ["[PAD]", "[SOS]", "[EOS]", "[SEP]"],
+                "special_tokens": {"pad": 0, "sos": 1, "eos": 2, "sep": 3},
+                "ranges": {"topo_start": 4, "topo_end": 4, "node_start": 4, "node_end": 4,
+                           "edge_start": 4, "edge_end": 4, "selfies_start": 4, "selfies_end": 4,
+                           "cn_start": 4, "cn_end": 4},
+                "lr_token_id": 0, "topo_cn_dict": {}, "bb_cn_dict": {},
+                "desc2mof_mean": [10.0, 0.0], "desc2mof_std": [2.0, 0.0], "desc2mof_eps": DEFAULT_EPS,
+                "prop2desc_scaler": sc, "sk_scaler": sc, "feature_importances": [1.0, 1.0],
+                "diffusion": {"timestep": timestep, "scheduler_mode": "linear", "beta_start": 1e-4,
+                              "beta_end": 0.02, "padded_dim": 2}
+            })
+            .to_string()
+        };
+
+        assert!(Metadata::from_json(&make_json(1000)).is_ok());
+        assert!(Metadata::from_json(&make_json(MAX_TIMESTEP)).is_ok());
+
+        for bad in [MAX_TIMESTEP + 1, 1_000_000_000_000] {
+            let err = Metadata::from_json(&make_json(bad)).unwrap_err();
+            assert!(
+                err.to_string().contains("timestep"),
+                "expected timestep error for {bad}, got: {err}"
+            );
+        }
+    }
 }

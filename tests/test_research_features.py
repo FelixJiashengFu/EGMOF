@@ -38,10 +38,10 @@ _stub_if_missing(
     ],
 )
 
-import joblib
 import numpy as np
 import pandas as pd
 import pytest
+import skops.io as sio
 import torch
 import yaml
 
@@ -139,7 +139,7 @@ def test_train_sk_model_end_to_end(tmp_path: Path):
         test_csv, 20, seed=2, descriptor_names=descriptor_names
     )
 
-    model_path = tmp_path / "rf_model.pkl"
+    model_path = tmp_path / "rf_model.skops"
     config_path = tmp_path / "sk_config.yaml"
     config_path.write_text("existing_key: keep_me\n")
 
@@ -180,7 +180,9 @@ def test_train_sk_model_end_to_end(tmp_path: Path):
         "target_std",
     }
 
-    loaded_model = joblib.load(model_path)
+    untrusted = sio.get_untrusted_types(file=model_path)
+    assert set(untrusted) <= {"sklearn.tree._tree.Tree"}
+    loaded_model = sio.load(model_path, trusted=untrusted)
     loaded_scaler, loaded_fi = _load_sk_scaler(config_path)
     assert loaded_fi == result["feature_importances"]
 

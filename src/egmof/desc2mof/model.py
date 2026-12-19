@@ -118,7 +118,7 @@ def cal_combination_loss(
 
     Implements:
         L_comb = (1 / B) * sum_i sum_t sum_{v not in V_{i,t}} p_{i,t,v}
-    using ``mof_topo_cn_dict.pkl`` and ``bb_cn_dict.pkl`` to determine the
+    using ``mof_topo_cn_dict.json`` and ``bb_cn_dict.json`` to determine the
     valid token set ``V_{i,t}`` for the ground-truth topology and CN segment.
     """
     global _DEFAULT_COMB_META

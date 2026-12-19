@@ -1,7 +1,6 @@
 import re
 import json
 import torch
-import pickle
 import pandas as pd
 import numpy as np
 from pathlib import Path
@@ -354,14 +353,14 @@ class Scaler(object):
 # --- Global Token and Dictionary Initialization ---
 
 # 0. Load SELFIES ~ edge dict.
-with open(f'{__desc2mof_dir__}/data/bb2selfies.pkl', 'rb') as g:
-    bb2selfies = pickle.load(g)
+with open(f'{__desc2mof_dir__}/data/bb2selfies.json', 'r', encoding='utf-8') as g:
+    bb2selfies = json.load(g)
 
-with open(f'{__desc2mof_dir__}/data/selfies2bb.pkl', 'rb') as g:
-    selfies2bb = pickle.load(g)
+with open(f'{__desc2mof_dir__}/data/selfies2bb.json', 'r', encoding='utf-8') as g:
+    selfies2bb = json.load(g)
 
-with open(f'{__desc2mof_dir__}/data/bb_cn_dict.pkl', 'rb') as g:
-    bb_cn_dict = pickle.load(g)
+with open(f'{__desc2mof_dir__}/data/bb_cn_dict.json', 'r', encoding='utf-8') as g:
+    bb_cn_dict = json.load(g)
 
 
 

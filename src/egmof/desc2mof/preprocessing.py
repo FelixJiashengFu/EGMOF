@@ -7,8 +7,8 @@ e.g.) python preprocessing.py --output 'test_bbs'
 
 from __future__ import annotations
 
+import json
 import os
-import pickle
 from pathlib import Path
 
 import selfies
@@ -337,14 +337,14 @@ def preprocess_building_blocks(
     with open(save_dir / "failed_bb_list.txt", "w") as g:
         g.write("\n".join(failed_bb_list))
 
-    with open(save_dir / "selfies2bb.pkl", "wb") as g:
-        pickle.dump(selfies2bb, g)
+    with open(save_dir / "selfies2bb.json", "w", encoding="utf-8") as g:
+        json.dump(selfies2bb, g, indent=2, ensure_ascii=False)
 
-    with open(save_dir / "bb2selfies.pkl", "wb") as g:
-        pickle.dump(bb2selfies, g)
+    with open(save_dir / "bb2selfies.json", "w", encoding="utf-8") as g:
+        json.dump(bb2selfies, g, indent=2, ensure_ascii=False)
 
-    with open(save_dir / "bb_cn_dict.pkl", "wb") as g:
-        pickle.dump(bb_cn_dict, g)
+    with open(save_dir / "bb_cn_dict.json", "w", encoding="utf-8") as g:
+        json.dump(bb_cn_dict, g, indent=2, ensure_ascii=False)
 
     print(f"Processed {len(results)} BBs, {len(failed)} failed")
     print(f"Output saved to: {save_dir}")

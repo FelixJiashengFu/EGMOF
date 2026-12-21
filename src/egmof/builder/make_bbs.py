@@ -1,13 +1,16 @@
+from __future__ import annotations
+
+import argparse
 import os
 import platform
-import shutil
-import argparse
 import re
+import shutil
 import tempfile
+from collections.abc import Sequence
 from pathlib import Path
 
-from egmof.builder import __builder_dir__
 from egmof.builder.selfies2bb import decode_selfies_to_xyz_opt
+from egmof.paths import get_bundled_new_bbs_dir, get_xtb_dir
 
 
 XTB_VERSION = "6.7.1"
@@ -32,22 +35,25 @@ def get_xtb_download_info() -> tuple[str, str]:
 
 
 def find_xtb_bin() -> str | None:
-    builder_dir = Path(__file__).parent
+    path_bin = shutil.which("xtb")
+    if path_bin:
+        return path_bin
     exe_name = "xtb.exe" if platform.system().lower() == "windows" else "xtb"
-    local_bin = builder_dir / "xtb-dist" / "bin" / exe_name
+    local_bin = get_xtb_dir() / "xtb-dist" / "bin" / exe_name
     if shutil.which(local_bin):
         return str(local_bin)
-    if shutil.which("xtb"):
-        return "xtb"
     return None
 
 
 def ensure_xtb_installed(force: bool = False) -> str:
-    builder_dir = Path(__file__).parent
+    if not force:
+        existing = find_xtb_bin()
+        if existing is not None:
+            return existing
+
+    xtb_dir = get_xtb_dir()
     exe_name = "xtb.exe" if platform.system().lower() == "windows" else "xtb"
-    local_bin = builder_dir / "xtb-dist" / "bin" / exe_name
-    if shutil.which(local_bin) and not force:
-        return str(local_bin)
+    local_bin = xtb_dir / "xtb-dist" / "bin" / exe_name
 
     xtb_url, asset_name = get_xtb_download_info()
     print(f"[INFO] xTB not found. Downloading from {xtb_url}")
@@ -55,11 +61,12 @@ def ensure_xtb_installed(force: bool = False) -> str:
         import tarfile
         import urllib.request
 
+        xtb_dir.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(prefix="egmof-xtb-") as temp:
             archive = Path(temp) / asset_name
             urllib.request.urlretrieve(xtb_url, archive)
             with tarfile.open(archive, "r:xz") as tar:
-                tar.extractall(builder_dir, filter="data")
+                tar.extractall(xtb_dir, filter="data")
         if not shutil.which(local_bin):
             raise FileNotFoundError(f"xTB executable missing from release: {local_bin}")
         print(f"[INFO] xTB installed to {local_bin}")
@@ -71,18 +78,29 @@ def ensure_xtb_installed(force: bool = False) -> str:
         ) from e
 
 
-def get_counters(run_dir: str) -> tuple[int, int]:
-    """Parse existing Gen_E*.xyz / Gen_N*.xyz files to find next counter values."""
+def get_counters(
+    run_dir: str | Path,
+    extra_dirs: Sequence[str | Path] | None = None,
+) -> tuple[int, int]:
+    """Parse existing Gen_E*.xyz / Gen_N*.xyz files across bundled and writable dirs."""
     e_counter, n_counter = 0, 0
-    if not os.path.isdir(run_dir):
-        return e_counter, n_counter
-    for fname in os.listdir(run_dir):
-        m = re.fullmatch(r"Gen_E(\d+)\.xyz", fname)
-        if m:
-            e_counter = max(e_counter, int(m.group(1)))
-        m = re.fullmatch(r"Gen_N(\d+)\.xyz", fname)
-        if m:
-            n_counter = max(n_counter, int(m.group(1)))
+    search_dirs: list[Path] = [get_bundled_new_bbs_dir(), Path(run_dir)]
+    if extra_dirs:
+        search_dirs.extend(Path(d) for d in extra_dirs)
+
+    seen: set[Path] = set()
+    for directory in search_dirs:
+        resolved = directory.resolve()
+        if resolved in seen or not resolved.is_dir():
+            continue
+        seen.add(resolved)
+        for fname in os.listdir(resolved):
+            m = re.fullmatch(r"Gen_E(\d+)\.xyz", fname)
+            if m:
+                e_counter = max(e_counter, int(m.group(1)))
+            m = re.fullmatch(r"Gen_N(\d+)\.xyz", fname)
+            if m:
+                n_counter = max(n_counter, int(m.group(1)))
     return e_counter, n_counter
 
 
@@ -117,6 +135,7 @@ def make_bb(
         else:
             xtb_bin = "xtb"
 
+    os.makedirs(run_dir, exist_ok=True)
     try:
         _ = decode_selfies_to_xyz_opt(
             selfies_str,
@@ -137,7 +156,7 @@ def main():
     )
     parser.add_argument("selfies", help="SELFIES string")
     parser.add_argument(
-        "--run_dir", default=None, help="Output directory (default: builder/new_bbs)"
+        "--run_dir", default=None, help="Output directory (default: ./new_bbs)"
     )
     parser.add_argument(
         "--engine",
@@ -148,7 +167,7 @@ def main():
     args = parser.parse_args()
 
     if args.run_dir is None:
-        args.run_dir = os.path.join(__builder_dir__, "new_bbs")
+        args.run_dir = str(Path.cwd() / "new_bbs")
     os.makedirs(args.run_dir, exist_ok=True)
 
     print(f"[INFO] SELFIES: {args.selfies}")

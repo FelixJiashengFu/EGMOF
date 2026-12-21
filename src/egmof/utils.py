@@ -1,5 +1,4 @@
 import hashlib
-import os
 from pathlib import Path
 from tempfile import NamedTemporaryFile, TemporaryDirectory
 from zipfile import ZipFile
@@ -10,9 +9,8 @@ import requests
 import yaml
 from tqdm.auto import tqdm
 
-from . import __root_dir__
-from .constants import DEFAULT_DESC2MOF_CKPT, DEFAULT_DESC2MOF_FEATURE_NAME, DEFAULT_MOF2DESC_CKPT
 from .desc2mof import Scaler
+from .paths import get_cache_dir, get_checkpoints_dir
 
 ZENODO_RECORD = "https://zenodo.org/records/19362907"
 ZENODO_BASE = f"{ZENODO_RECORD}/files"
@@ -181,7 +179,7 @@ def _require_ckpt(filename: str, default_dir: Path, download: str) -> Path:
 
 
 def download_desc2mof(dest_dir: str | Path | None = None) -> Path:
-    dest_dir = Path(dest_dir or os.path.dirname(DEFAULT_DESC2MOF_CKPT))
+    dest_dir = Path(dest_dir) if dest_dir is not None else get_checkpoints_dir() / "desc2mof"
     dest_dir.mkdir(parents=True, exist_ok=True)
     filename = "desc2mof_best.ckpt"
     info = ZENODO_FILES[filename]
@@ -191,7 +189,7 @@ def download_desc2mof(dest_dir: str | Path | None = None) -> Path:
 
 
 def download_mof2desc(dest_dir: str | Path | None = None) -> Path:
-    dest_dir = Path(dest_dir or os.path.dirname(DEFAULT_MOF2DESC_CKPT))
+    dest_dir = Path(dest_dir) if dest_dir is not None else get_checkpoints_dir() / "mof2desc"
     dest_dir.mkdir(parents=True, exist_ok=True)
     filename = "mof2desc_best.ckpt"
     info = ZENODO_FILES[filename]
@@ -201,7 +199,7 @@ def download_mof2desc(dest_dir: str | Path | None = None) -> Path:
 
 
 def _download_checkpoint_archive(filename: str, dest_dir: str | Path | None) -> Path:
-    dest_dir = Path(dest_dir or os.path.join(__root_dir__, "checkpoints"))
+    dest_dir = Path(dest_dir) if dest_dir is not None else get_checkpoints_dir()
     dest_dir.mkdir(parents=True, exist_ok=True)
     info = ZENODO_FILES[filename]
     target = dest_dir / Path(filename).stem
@@ -240,7 +238,7 @@ def download_rf(dest_dir: str | Path | None = None) -> Path:
 
 
 def download_all(dest_dir: str | Path | None = None) -> dict[str, Path]:
-    dest_dir = Path(dest_dir or __root_dir__)
+    dest_dir = Path(dest_dir) if dest_dir is not None else get_cache_dir()
     return {
         "desc2mof": download_desc2mof(dest_dir / "checkpoints" / "desc2mof"),
         "mof2desc": download_mof2desc(dest_dir / "checkpoints" / "mof2desc"),

@@ -5,13 +5,14 @@ code mofified from 'https://github.com/parkjunkil/MOFFUSION/blob/main/utils/buil
 from __future__ import annotations
 
 import argparse
-from pathlib import Path
 import re
+from pathlib import Path
 
 import numpy as np
 import pormake as pm
 
 from egmof.builder import __builder_dir__
+from egmof.paths import get_bundled_new_bbs_dir
 
 pm.log.disable_print()
 pm.log.disable_file_print()
@@ -55,8 +56,11 @@ def name_to_mof(
 ):
     if db is None:
         db = pm.Database()
-    if new_bb_dir is None:
-        new_bb_dir = f"{__builder_dir__}/new_bbs"
+
+    bundled_bb_dir = get_bundled_new_bbs_dir()
+    overlay_bb_dir = Path(new_bb_dir) if new_bb_dir is not None else None
+    if overlay_bb_dir is not None and overlay_bb_dir.resolve() == bundled_bb_dir.resolve():
+        overlay_bb_dir = None
 
     _topo_name, *bb_names = _mof_name.split("+")
     if not _topo_name or _topo_name in {".", ".."} or any(
@@ -88,14 +92,20 @@ def name_to_mof(
             f"Topology {_topo_name!r} supports {expected_edges} edge blocks, "
             f"received {len(_edge_bb_names)}"
         )
-    new_bb_db = None
+    overlay_bb_db = None
+    bundled_bb_db = None
 
     def get_bb(name: str):
-        nonlocal new_bb_db
+        nonlocal overlay_bb_db, bundled_bb_db
         if name.startswith(("Gen_", "Custom_")):
-            if new_bb_db is None:
-                new_bb_db = pm.Database(bb_dir=new_bb_dir)
-            return new_bb_db.get_bb(f"{name}.xyz")
+            filename = f"{name}.xyz"
+            if overlay_bb_dir is not None and (overlay_bb_dir / filename).is_file():
+                if overlay_bb_db is None:
+                    overlay_bb_db = pm.Database(bb_dir=overlay_bb_dir)
+                return overlay_bb_db.get_bb(filename)
+            if bundled_bb_db is None:
+                bundled_bb_db = pm.Database(bb_dir=bundled_bb_dir)
+            return bundled_bb_db.get_bb(filename)
         return db.get_bb(f"{name}.xyz")
 
     _node_bbs = [get_bb(n) for n in _node_bb_names]
@@ -137,7 +147,7 @@ def build_materials(
 ):
     # Default save_dir
     if save_dir is None:
-        save_dir = f"{__builder_dir__}/examples/cifs"
+        save_dir = Path.cwd() / "cifs"
 
     # Basic settings for accessing database of pormake
     if isinstance(bb_dir, str):
@@ -213,7 +223,7 @@ if __name__ == "__main__":
         "--save-dir",
         type=str,
         default=None,
-        help="Output directory for CIF files (default: examples/cifs)",
+        help="Output directory for CIF files (default: ./cifs)",
     )
     parser.add_argument(
         "-co",

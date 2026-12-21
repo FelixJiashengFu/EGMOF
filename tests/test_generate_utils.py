@@ -38,11 +38,15 @@ def test_make_bb_mocked(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None
 
     monkeypatch.setattr(make_bbs, "decode_selfies_to_xyz_opt", fake_decode)
 
+    bundled_e, bundled_n = make_bbs.get_counters(str(tmp_path))
+    assert bundled_e >= 52
+    assert bundled_n >= 27
+
     ok_e, name_e = make_bbs.make_bb("[Lr][C][Lr]", str(tmp_path), engine="mmff")
-    assert (ok_e, name_e) == (True, "Gen_E1")
+    assert (ok_e, name_e) == (True, f"Gen_E{bundled_e + 1}")
 
     ok_n, name_n = make_bbs.make_bb("[Lr][C]([Lr])[Lr]", str(tmp_path), engine="mmff")
-    assert (ok_n, name_n) == (True, "Gen_N1")
+    assert (ok_n, name_n) == (True, f"Gen_N{bundled_n + 1}")
     assert len(calls) == 2
 
 

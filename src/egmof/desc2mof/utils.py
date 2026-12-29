@@ -2,8 +2,6 @@ import torch
 import pickle
 import selfies
 import numpy as np
-import torch.nn as nn
-import torch.nn.functional as F
 from transformers import (
     get_polynomial_decay_schedule_with_warmup,
     get_cosine_schedule_with_warmup,
@@ -12,6 +10,7 @@ from transformers import (
 )
 from . import __desc2mof_dir__
 from .dataset import MOF_ENCODE_DICT, MOF_DECODE_DICT, SOS_TOKEN, EOS_TOKEN, PAD_TOKEN, SEP_TOKEN, selfies2bb, CN_IDS
+from ..generate import cal_wmse
 
 
 with open(f'{__desc2mof_dir__}/data/mof_topo_cn_dict.pkl', 'rb') as g:
@@ -198,13 +197,14 @@ def is_valid(all_output, SEP_TOKEN_ID,
     return np.array(results), log_list
 
 
-
-def cal_wmse(pred_desc, target_desc, weights):
-    mse = F.mse_loss(pred_desc, target_desc, reduction='none') # (N, D)
-    w = torch.tensor(weights, dtype=mse.dtype, device=mse.device) # (D,)
-    weighted_mse = mse * w # (N, D)
-    wmse = weighted_mse.sum(dim=-1) / w.sum() # (N,)
-    return wmse
+__all__ = [
+    "cal_wmse",
+    "decode_token2mof",
+    "is_valid",
+    "topo_cn_dict",
+    "bb_cn_dict",
+    "all_cn_list",
+]
 
 
 

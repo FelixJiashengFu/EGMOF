@@ -1,54 +1,22 @@
-import re
-import torch
-import pickle
-import pandas as pd
-import numpy as np
 from pathlib import Path
+
+import pandas as pd
+import torch
 from torch.utils.data import Dataset
+
 from egmof.desc2mof import (
+    EOS_TOKEN,
+    MOF_DECODE_DICT,
+    MOF_ENCODE_DICT,
     PAD_TOKEN,
     SEP_TOKEN,
     SOS_TOKEN,
-    EOS_TOKEN,
-    MOF_ENCODE_DICT,
-    MOF_DECODE_DICT,
-    bb_cn_dict,
-    bb2selfies,
-    selfies2bb,
     __desc2mof_dir__,
+    bb2selfies,
+    bb_cn_dict,
 )
-from sklearn.preprocessing import StandardScaler
-
-
-class Scaler:
-    def __init__(self, mean, std, target_mean, target_std, eps: float = 1e-6):
-        self.mean = torch.tensor(mean, dtype=torch.float32)
-        self.std = torch.tensor(std, dtype=torch.float32)
-        self.target_mean = target_mean
-        self.target_std = target_std
-        self.eps = eps
-
-    def to(self, dtype=None, device=None):
-        self.mean = self.mean.to(dtype=dtype, device=device)
-        self.std = self.std.to(dtype=dtype, device=device)
-
-    def encode(self, batch):
-        if isinstance(batch, torch.Tensor):
-            return (batch - self.mean.to(batch.device)) / (self.std.to(batch.device) + self.eps)
-        mean, std = self.mean.cpu().numpy(), self.std.cpu().numpy()
-        return (batch - mean) / (std + self.eps)
-
-    def encode_target(self, target):
-        return (target - self.target_mean) / (self.target_std + self.eps)
-
-    def decode(self, batch):
-        if isinstance(batch, torch.Tensor):
-            return batch * self.std.to(batch.device) + self.mean.to(batch.device)
-        mean, std = self.mean.cpu().numpy(), self.std.cpu().numpy()
-        return batch * std + mean
-
-    def decode_target(self, target):
-        return target * self.target_std + self.target_mean
+from egmof.desc2mof.dataset import Scaler, bb2tkn
+from egmof.scaling import scale_features
 
 
 class CSVDataset(Dataset):
@@ -61,7 +29,7 @@ class CSVDataset(Dataset):
         if feature_name_dir is None:
             feature_name_dir = f'{__desc2mof_dir__}/data/feature_name.txt'
         with open(feature_name_dir, 'r') as g:
-            self.feature_names = [line.strip() for line in g.readlines()]
+            self.feature_names = [line.strip() for line in g]
         self.encode_dict = MOF_ENCODE_DICT
         self.decode_dict = MOF_DECODE_DICT
         self.bb_cn_dict = bb_cn_dict
@@ -75,15 +43,11 @@ class CSVDataset(Dataset):
             split_list, self.encode_dict, self.pad_token, max_len=max_len,
         )
 
-        if scaled and scaler is None:
-            standard_scaler = StandardScaler()
-            self.x = standard_scaler.fit_transform(self.x)
-            mean = standard_scaler.mean_
-            std = np.sqrt(standard_scaler.var_)
-            self.scaler = Scaler(np.array(mean).squeeze(), np.array(std).squeeze(), 0, 1)
-        elif scaled and scaler is not None:
-            self.scaler = scaler
-            self.x = self.scaler.encode(self.x)
+        self.x, fitted_scaler = scale_features(
+            self.x, scaled=scaled, scaler=scaler, scaler_cls=Scaler
+        )
+        if scaled:
+            self.scaler = fitted_scaler
 
         self.x = torch.tensor(self.x, dtype=torch.float32)
         self.x = self.x.unsqueeze(-1)
@@ -158,22 +122,6 @@ def make_target_data(split_list, ENCODE_DICT, PAD_TOKEN, max_len=512):
     return torch.tensor(token_ids_list, dtype=torch.long), torch.tensor(attention_list, dtype=torch.long)
 
 
-def bb2tkn(bb, encode_dict):
-    cn = bb_cn_dict[bb]
-    cn_tkn = [f'[CN_{cn}]']
-    if bb in encode_dict:
-        tkn = [bb]
-    elif bb in bb2selfies:
-        selfies_str = bb2selfies[bb]
-        tkn = re.findall(r'\[[^\]]+\]', selfies_str)
-    elif '[' in bb:
-        selfies_str = bb
-        tkn = re.findall(r'\[[^\]]+\]', selfies_str)
-    else:
-        raise KeyError(f"No corresponding SELFIES found for the edge: {bb}")
-    return cn_tkn + tkn + ['[SEP]']
-
-
 class Desc2MOFOutputDataset(Dataset):
     def __init__(self, generated_ids_list, x, scaled=False, scaler=None, max_len=512):
         super().__init__()
@@ -208,15 +156,11 @@ class Desc2MOFOutputDataset(Dataset):
         self.token_ids = torch.tensor(token_ids_list, dtype=torch.long)
         self.attention_mask = torch.tensor(attention_list, dtype=torch.long)
 
-        if scaled and scaler is None:
-            standard_scaler = StandardScaler()
-            self.x = standard_scaler.fit_transform(self.x)
-            mean = standard_scaler.mean_
-            std = np.sqrt(standard_scaler.var_)
-            self.scaler = Scaler(np.array(mean).squeeze(), np.array(std).squeeze(), 0, 1)
-        elif scaled and scaler is not None:
-            self.scaler = scaler
-            self.x = self.scaler.encode(self.x)
+        self.x, fitted_scaler = scale_features(
+            self.x, scaled=scaled, scaler=scaler, scaler_cls=Scaler
+        )
+        if scaled:
+            self.scaler = fitted_scaler
 
         self.x = torch.tensor(self.x, dtype=torch.float32)
 

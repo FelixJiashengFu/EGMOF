@@ -76,6 +76,7 @@ def main() -> None:
         batch_size=batch_size,
         num_workers=0,
         device=device,
+        decode_names=False,
     )
     if device == "cuda":
         torch.cuda.synchronize()

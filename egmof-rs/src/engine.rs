@@ -1,6 +1,7 @@
 //! Reusable, batched property-to-MOF inference with one set of model sessions.
 
 use std::path::Path;
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use anyhow::{bail, Context, Result};
@@ -9,7 +10,10 @@ use ort::ep;
 use ort::session::{builder::GraphOptimizationLevel, Session};
 use rand::{rngs::StdRng, SeedableRng};
 
-use crate::beam::{generate_beam_with_options, BeamConfig, DECODER_MAX_POSITIONS};
+use crate::beam::{
+    detect_encoder_cross_kv_layers, detect_kv_cache_layers, generate_beam_with_options, BeamConfig,
+    DECODER_MAX_POSITIONS,
+};
 use crate::diffusion::{sample_descriptors_with_rng, BetaScheduler, DiffusionOptions, SamplerKind};
 use crate::metadata::Metadata;
 use crate::validator::validate_batch;
@@ -134,17 +138,22 @@ impl Engine {
         }
         metadata.check()?;
         let scheduler = metadata.diffusion.scheduler()?;
-        let env = ort::init().with_name("egmof-rs").build()?;
+        let env = shared_ort_env()?;
         let load = |file, inputs, output| {
-            build_session(&env, &models_dir.join(file), options, inputs, output)
+            build_session(env, &models_dir.join(file), options, inputs, output)
         };
         let unet = load("prop2desc_unet.onnx", &["x", "t"][..], "noise_pred")?;
-        let encoder = load("desc2mof_encoder.onnx", &["desc"][..], "memory")?;
-        let decoder = load(
-            "desc2mof_decoder.onnx",
-            &["memory", "target_input"][..],
-            "logits",
-        )?;
+        let encoder = load_session(env, &models_dir.join("desc2mof_encoder.onnx"), options)?;
+        let enc_layers = detect_encoder_cross_kv_layers(&encoder)?;
+        let decoder = load_session(env, &models_dir.join("desc2mof_decoder.onnx"), options)?;
+        if let Some(dec_layers) = detect_kv_cache_layers(&decoder)? {
+            if enc_layers != dec_layers {
+                bail!(
+                    "desc2mof_decoder.onnx expects {dec_layers} precomputed cross-attention layers, \
+                     but desc2mof_encoder.onnx provides {enc_layers}"
+                );
+            }
+        }
         let mof2desc = load(
             "mof2desc_encoder.onnx",
             &["input_ids", "attention_mask"][..],
@@ -156,7 +165,7 @@ impl Engine {
             .with_context(|| format!("checking {}", rf_path.display()))?
         {
             Some(build_session(
-                &env,
+                env,
                 &rf_path,
                 EngineOptions {
                     device: Device::Cpu,
@@ -272,14 +281,18 @@ impl Engine {
     }
 }
 
-fn build_session(
-    env: &Environment,
-    path: &Path,
-    options: EngineOptions,
-    inputs: &[&str],
-    output: &str,
-) -> Result<Session> {
-    let session = (|| -> Result<Session> {
+fn shared_ort_env() -> Result<&'static Environment> {
+    static ENV: OnceLock<Environment> = OnceLock::new();
+    if let Some(env) = ENV.get() {
+        return Ok(env);
+    }
+    let env = ort::init().with_name("egmof-rs").build()?;
+    let _ = ENV.set(env);
+    Ok(ENV.get().expect("ort environment initialized"))
+}
+
+fn load_session(env: &Environment, path: &Path, options: EngineOptions) -> Result<Session> {
+    (|| -> Result<Session> {
         let builder = Session::builder(env)
             .map_err(|error| anyhow::anyhow!("{error}"))?
             .with_optimization_level(GraphOptimizationLevel::Level3)
@@ -308,7 +321,17 @@ fn build_session(
             .commit_from_file(path)
             .map_err(Into::into)
     })()
-    .with_context(|| format!("loading ONNX model {}", path.display()))?;
+    .with_context(|| format!("loading ONNX model {}", path.display()))
+}
+
+fn build_session(
+    env: &Environment,
+    path: &Path,
+    options: EngineOptions,
+    inputs: &[&str],
+    output: &str,
+) -> Result<Session> {
+    let session = load_session(env, path, options)?;
 
     if session.inputs().len() != inputs.len()
         || inputs

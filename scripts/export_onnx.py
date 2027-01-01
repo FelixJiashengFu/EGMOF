@@ -57,14 +57,23 @@ class Prop2DescWrapper(nn.Module):
 
 
 class Desc2MOFEncoderWrapper(nn.Module):
-    def __init__(self, decoder_mod: nn.Module) -> None:
+    def __init__(self, decoder_mod: nn.Module, *, include_cross_kv: bool = True) -> None:
         super().__init__()
         self.pos_encoder = decoder_mod.pos_encoder
         self.encoder = decoder_mod.encoder
+        self.decoder = decoder_mod.decoder
+        self.include_cross_kv = include_cross_kv
 
-    def forward(self, desc: torch.Tensor) -> torch.Tensor:
+    def forward(self, desc: torch.Tensor) -> torch.Tensor | tuple[torch.Tensor, ...]:
         x = self.pos_encoder(desc)
-        return self.encoder(x)
+        memory = self.encoder(x)
+        if not self.include_cross_kv:
+            return memory
+        outputs: list[torch.Tensor] = [memory]
+        for k, v in self.decoder.precompute_cross_kv(memory):
+            outputs.append(k)
+            outputs.append(v)
+        return tuple(outputs)
 
 
 def _mha_forward(
@@ -142,6 +151,83 @@ class Desc2MOFDecoderWrapper(nn.Module):
         return self.output_head(x)
 
 
+class Desc2MOFKVCacheDecoderWrapper(nn.Module):
+    """Single-step autoregressive decoder with dynamic self-attention KV cache and static cross-attention K/V."""
+
+    def __init__(self, decoder_mod: nn.Module) -> None:
+        super().__init__()
+        self.token_embedding = decoder_mod.token_embedding
+        self.pos_decoder = decoder_mod.pos_decoder
+        self.decoder = decoder_mod.decoder
+        self.output_head = decoder_mod.output_head
+        self.num_layers = len(self.decoder.decoder.layers)
+
+    def forward(
+        self,
+        target_input: torch.Tensor,
+        key_padding_mask: torch.Tensor,
+        *kv_args: torch.Tensor,
+    ) -> tuple[torch.Tensor, ...]:
+        tgt_embed = self.token_embedding(target_input)  # [B, 1, H]
+        # Infer current decoding position directly from past_key_0's past_seq_len dimension.
+        pos_idx = torch._shape_as_tensor(kv_args[2])[2:3]
+        pos_emb = torch.index_select(self.pos_decoder.pe, 1, pos_idx)  # [1, 1, H]
+        x = self.pos_decoder.dropout(tgt_embed + pos_emb)
+        d_model = x.size(-1)
+        key_pad_f = torch.where(key_padding_mask, float("-inf"), 0.0).to(x.dtype)
+
+        present_outputs: list[torch.Tensor] = []
+        for idx, layer in enumerate(self.decoder.decoder.layers):
+            cross_k, cross_v, past_k, past_v = kv_args[4 * idx : 4 * idx + 4]
+
+            # Self-attention with dynamic KV cache
+            sa = layer.self_attn
+            sa_heads = sa.num_heads
+            sa_head_dim = d_model // sa_heads
+            w = sa.in_proj_weight
+            b = sa.in_proj_bias
+            w_q, w_k, w_v = w[:d_model], w[d_model : 2 * d_model], w[2 * d_model :]
+            if b is not None:
+                b_q, b_k, b_v = b[:d_model], b[d_model : 2 * d_model], b[2 * d_model :]
+            else:
+                b_q = b_k = b_v = None
+
+            q_proj = nn.functional.linear(x, w_q, b_q).view(-1, 1, sa_heads, sa_head_dim).transpose(1, 2)
+            k_new = nn.functional.linear(x, w_k, b_k).view(-1, 1, sa_heads, sa_head_dim).transpose(1, 2)
+            v_new = nn.functional.linear(x, w_v, b_v).view(-1, 1, sa_heads, sa_head_dim).transpose(1, 2)
+            k = torch.cat([past_k, k_new], dim=2)
+            v = torch.cat([past_v, v_new], dim=2)
+            present_outputs.append(k)
+            present_outputs.append(v)
+
+            sa_scores = torch.matmul(q_proj, k.transpose(-2, -1)) * (sa_head_dim**-0.5)
+            sa_scores = sa_scores + key_pad_f.unsqueeze(1).unsqueeze(2)
+            sa_attn = torch.softmax(sa_scores, dim=-1)
+            sa_out = torch.matmul(sa_attn, v).transpose(1, 2).contiguous().view(-1, 1, d_model)
+            x = layer.norm1(x + sa.out_proj(sa_out))
+
+            # Cross-attention reusing precomputed static K/V
+            ca = layer.multihead_attn
+            ca_heads = ca.num_heads
+            ca_head_dim = d_model // ca_heads
+            ca_w_q = ca.in_proj_weight[:d_model]
+            ca_b_q = ca.in_proj_bias[:d_model] if ca.in_proj_bias is not None else None
+            q_ca = nn.functional.linear(x, ca_w_q, ca_b_q).view(-1, 1, ca_heads, ca_head_dim).transpose(1, 2)
+            ca_scores = torch.matmul(q_ca, cross_k.transpose(-2, -1)) * (ca_head_dim**-0.5)
+            ca_attn = torch.softmax(ca_scores, dim=-1)
+            ca_out = torch.matmul(ca_attn, cross_v).transpose(1, 2).contiguous().view(-1, 1, d_model)
+            x = layer.norm2(x + ca.out_proj(ca_out))
+
+            # Feedforward
+            ff = layer.linear2(layer.activation(layer.linear1(x)))
+            x = layer.norm3(x + ff)
+
+        if self.decoder.decoder.norm is not None:
+            x = self.decoder.decoder.norm(x)
+        logits = self.output_head(x.squeeze(1))
+        return (logits, *present_outputs)
+
+
 class MOF2DescWrapper(nn.Module):
     def __init__(self, mof_encoder: nn.Module) -> None:
         super().__init__()
@@ -187,7 +273,7 @@ class MOF2DescWrapper(nn.Module):
 def check_parity(
     onnx_path: Path,
     ort_inputs: dict[str, np.ndarray],
-    expected: np.ndarray,
+    expected: np.ndarray | list[np.ndarray] | tuple[np.ndarray, ...],
     name: str,
     *,
     atol: float = 1e-2,
@@ -196,15 +282,89 @@ def check_parity(
     options = ort.SessionOptions()
     options.intra_op_num_threads = 1
     sess = ort.InferenceSession(str(onnx_path), options, providers=["CPUExecutionProvider"])
-    actual = sess.run(None, ort_inputs)[0]
-    if actual.shape != expected.shape:
-        raise RuntimeError(f"Parity check failed for {name}: expected shape {expected.shape}, got {actual.shape}")
-    if not np.isfinite(actual).all() or not np.isfinite(expected).all():
-        raise RuntimeError(f"Parity check failed for {name}: non-finite model output")
-    max_diff = float(np.max(np.abs(actual - expected)))
+    actuals = sess.run(None, ort_inputs)
+    expected_list = [expected] if isinstance(expected, np.ndarray) else list(expected)
+    if len(actuals) < len(expected_list):
+        raise RuntimeError(
+            f"Parity check failed for {name}: expected {len(expected_list)} outputs, got {len(actuals)}"
+        )
+    max_diff = 0.0
+    for idx, (actual, exp) in enumerate(zip(actuals, expected_list)):
+        if actual.shape != exp.shape:
+            raise RuntimeError(
+                f"Parity check failed for {name} output {idx}: expected shape {exp.shape}, got {actual.shape}"
+            )
+        if not np.isfinite(actual).all() or not np.isfinite(exp).all():
+            raise RuntimeError(f"Parity check failed for {name} output {idx}: non-finite model output")
+        diff = float(np.max(np.abs(actual - exp)))
+        max_diff = max(max_diff, diff)
+        if not np.allclose(actual, exp, atol=atol, rtol=rtol):
+            raise RuntimeError(f"Parity check failed for {name} output {idx}: max_abs_diff={diff}")
     print(f"[PARITY] {name:24s} max_abs_diff = {max_diff:.2e} ({onnx_path.stat().st_size / 1e6:.2f} MB)")
-    if not np.allclose(actual, expected, atol=atol, rtol=rtol):
-        raise RuntimeError(f"Parity check failed for {name}: max_abs_diff={max_diff}")
+
+
+def _check_kv_decoder_multistep_parity(
+    onnx_path: Path,
+    decoder_mod: nn.Module,
+    features: torch.Tensor,
+    ids: torch.Tensor,
+    name: str,
+    *,
+    atol: float = 1e-4,
+) -> None:
+    """Validate multi-step KV-cached ONNX decoding against full PyTorch forward."""
+    options = ort.SessionOptions()
+    options.intra_op_num_threads = 1
+    sess = ort.InferenceSession(str(onnx_path), options, providers=["CPUExecutionProvider"])
+
+    with torch.no_grad():
+        memory = decoder_mod.encoder(decoder_mod.pos_encoder(features))
+        cross_kv = decoder_mod.decoder.precompute_cross_kv(memory)
+        expected_all = decoder_mod(features, ids).numpy()
+
+    num_layers = len(cross_kv)
+    bsz, seq_len = ids.shape
+    num_heads = cross_kv[0][0].size(1)
+    head_dim = cross_kv[0][0].size(3)
+    cross_np = [(k.numpy(), v.numpy()) for k, v in cross_kv]
+    past_np = [
+        (
+            np.empty((bsz, num_heads, 0, head_dim), dtype=np.float32),
+            np.empty((bsz, num_heads, 0, head_dim), dtype=np.float32),
+        )
+        for _ in range(num_layers)
+    ]
+
+    max_diff = 0.0
+    ids_np = ids.numpy()
+    for step in range(seq_len):
+        step_inputs: dict[str, np.ndarray] = {
+            "target_input": ids_np[:, step : step + 1],
+            "key_padding_mask": (ids_np[:, : step + 1] == decoder_mod.pad_token),
+        }
+        for idx in range(num_layers):
+            step_inputs[f"cross_key_{idx}"] = cross_np[idx][0]
+            step_inputs[f"cross_value_{idx}"] = cross_np[idx][1]
+            step_inputs[f"past_key_{idx}"] = past_np[idx][0]
+            step_inputs[f"past_value_{idx}"] = past_np[idx][1]
+
+        outputs = sess.run(None, step_inputs)
+        logits = outputs[0]
+        expected_step = expected_all[:, step, :]
+        if logits.shape != expected_step.shape:
+            raise RuntimeError(
+                f"Parity check failed for {name} step {step}: expected shape {expected_step.shape}, got {logits.shape}"
+            )
+        if not np.isfinite(logits).all() or not np.isfinite(expected_step).all():
+            raise RuntimeError(f"Parity check failed for {name} step {step}: non-finite model output")
+        diff = float(np.max(np.abs(logits - expected_step)))
+        max_diff = max(max_diff, diff)
+        if not np.allclose(logits, expected_step, atol=atol, rtol=0):
+            raise RuntimeError(f"Parity check failed for {name} step {step}: max_abs_diff={diff}")
+
+        past_np = [(outputs[1 + 2 * idx], outputs[2 + 2 * idx]) for idx in range(num_layers)]
+
+    print(f"[PARITY] {name:24s} max_abs_diff = {max_diff:.2e} ({onnx_path.stat().st_size / 1e6:.2f} MB)")
 
 
 def _scaler_metadata(scaler, name: str, dim: int) -> dict:
@@ -382,8 +542,71 @@ def export_decoder(
     desc: torch.Tensor,
     *,
     next_token_only: bool = True,
+    use_kv_cache: bool | None = None,
 ) -> None:
     """Export a dynamic batch/sequence decoder and check it against the original module."""
+    if use_kv_cache is None:
+        use_kv_cache = next_token_only
+
+    if use_kv_cache:
+        decoder = Desc2MOFKVCacheDecoderWrapper(decoder_mod).eval()
+        with torch.no_grad():
+            memory = decoder_mod.encoder(decoder_mod.pos_encoder(desc))
+            cross_kv = decoder_mod.decoder.precompute_cross_kv(memory)
+        num_layers = len(cross_kv)
+        bsz = desc.size(0)
+        num_heads = cross_kv[0][0].size(1)
+        head_dim = cross_kv[0][0].size(3)
+        dummy_past_len = 2
+
+        dummy_tok = torch.full((bsz, 1), SOS_TOKEN, dtype=torch.int64)
+        dummy_pad_mask = torch.zeros((bsz, dummy_past_len + 1), dtype=torch.bool)
+        dummy_args: list[torch.Tensor] = [dummy_tok, dummy_pad_mask]
+        input_names = ["target_input", "key_padding_mask"]
+        output_names = ["logits"]
+        axes: dict[str, dict[int, str]] = {
+            "target_input": {0: "batch"},
+            "key_padding_mask": {0: "batch", 1: "total_seq_len"},
+            "logits": {0: "batch"},
+        }
+        for idx, (cross_k, cross_v) in enumerate(cross_kv):
+            past_k = torch.zeros((bsz, num_heads, dummy_past_len, head_dim), dtype=cross_k.dtype)
+            past_v = torch.zeros((bsz, num_heads, dummy_past_len, head_dim), dtype=cross_v.dtype)
+            dummy_args.extend([cross_k, cross_v, past_k, past_v])
+            input_names.extend([f"cross_key_{idx}", f"cross_value_{idx}", f"past_key_{idx}", f"past_value_{idx}"])
+            output_names.extend([f"present_key_{idx}", f"present_value_{idx}"])
+            axes[f"cross_key_{idx}"] = {0: "batch"}
+            axes[f"cross_value_{idx}"] = {0: "batch"}
+            axes[f"past_key_{idx}"] = {0: "batch", 2: "past_seq_len"}
+            axes[f"past_value_{idx}"] = {0: "batch", 2: "past_seq_len"}
+            axes[f"present_key_{idx}"] = {0: "batch", 2: "total_seq_len"}
+            axes[f"present_value_{idx}"] = {0: "batch", 2: "total_seq_len"}
+
+        torch.onnx.export(
+            decoder,
+            tuple(dummy_args),
+            str(path),
+            input_names=input_names,
+            output_names=output_names,
+            dynamic_axes=axes,
+            opset_version=17,
+            dynamo=False,
+        )
+
+        # Multi-step parity probes: one with interior [PAD] tokens and another with a different batch size.
+        target = torch.tensor([[SOS_TOKEN, 10, 1875, PAD_TOKEN], [SOS_TOKEN, 20, PAD_TOKEN, 1876]])
+        desc_dyn = torch.randn(5, *desc.shape[1:], dtype=desc.dtype)
+        tgt_dyn = torch.tensor(
+            [[SOS_TOKEN, 10 + i, 20 + i] for i in range(5)], dtype=torch.int64
+        )
+        _check_kv_decoder_multistep_parity(
+            path, decoder_mod, desc, target, f"{path.stem} b={target.size(0)} t={target.size(1)}"
+        )
+        _check_kv_decoder_multistep_parity(
+            path, decoder_mod, desc_dyn, tgt_dyn, f"{path.stem} b={tgt_dyn.size(0)} t={tgt_dyn.size(1)}"
+        )
+        return
+
     decoder = Desc2MOFDecoderWrapper(decoder_mod, next_token_only=next_token_only).eval()
     with torch.no_grad():
         memory = decoder_mod.encoder(decoder_mod.pos_encoder(desc))
@@ -443,20 +666,28 @@ def export_neural_graphs(egmof, out_dir: Path, meta: dict) -> None:
 
     decoder = egmof.desc2mof.model.cpu().eval()
     enc_path = out_dir / "desc2mof_encoder.onnx"
-    enc = Desc2MOFEncoderWrapper(decoder).eval()
+    enc = Desc2MOFEncoderWrapper(decoder, include_cross_kv=True).eval()
     desc = torch.randn(2, egmof.desc2mof.desc_dim, 1)
+    num_layers = len(decoder.decoder.decoder.layers)
+    enc_output_names = ["memory"]
+    enc_axes: dict[str, dict[int, str]] = {"desc": {0: "batch"}, "memory": {0: "batch"}}
+    for idx in range(num_layers):
+        enc_output_names.extend([f"cross_key_{idx}", f"cross_value_{idx}"])
+        enc_axes[f"cross_key_{idx}"] = {0: "batch"}
+        enc_axes[f"cross_value_{idx}"] = {0: "batch"}
     torch.onnx.export(
         enc,
         (desc,),
         str(enc_path),
         input_names=["desc"],
-        output_names=["memory"],
-        dynamic_axes={"desc": {0: "batch"}, "memory": {0: "batch"}},
+        output_names=enc_output_names,
+        dynamic_axes=enc_axes,
         opset_version=17,
         dynamo=False,
     )
     with torch.no_grad():
-        check_parity(enc_path, {"desc": desc.numpy()}, enc(desc).numpy(), enc_path.stem)
+        expected_enc = [t.numpy() for t in enc(desc)]
+        check_parity(enc_path, {"desc": desc.numpy()}, expected_enc, enc_path.stem)
     export_decoder(decoder, out_dir / "desc2mof_decoder.onnx", desc)
 
     mof_encoder = egmof.mof2desc.model.cpu().eval()

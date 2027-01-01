@@ -330,6 +330,27 @@ def make_onnx(out_dir: Path, seed: int = 0) -> None:
     )
     export_bundle(stub, out_dir, "random-weights smoke test", "a.u.")
     export_decoder(dec_pad, out_dir / "desc2mof_decoder_pad.onnx", torch.randn(2, dim, 1), next_token_only=False)
+    export_decoder(dec_pad, out_dir / "desc2mof_decoder_pad_kv.onnx", torch.randn(2, dim, 1), use_kv_cache=True)
+    # Also export a legacy stateless encoder + decoder bundle for backward-compatibility tests.
+    legacy_dir = out_dir / "legacy"
+    legacy_dir.mkdir(exist_ok=True)
+    for name in ("prop2desc_unet.onnx", "mof2desc_encoder.onnx", "metadata.json"):
+        shutil.copyfile(out_dir / name, legacy_dir / name)
+    from export_onnx import Desc2MOFEncoderWrapper
+
+    legacy_enc = Desc2MOFEncoderWrapper(dec, include_cross_kv=False).eval()
+    legacy_desc = torch.randn(2, dim, 1)
+    torch.onnx.export(
+        legacy_enc,
+        (legacy_desc,),
+        str(legacy_dir / "desc2mof_encoder.onnx"),
+        input_names=["desc"],
+        output_names=["memory"],
+        dynamic_axes={"desc": {0: "batch"}, "memory": {0: "batch"}},
+        opset_version=17,
+        dynamo=False,
+    )
+    export_decoder(dec, legacy_dir / "desc2mof_decoder.onnx", legacy_desc, next_token_only=True, use_kv_cache=False)
     (out_dir / "beam_runs.json").write_text(json.dumps(runs))
     make_selection_bundle(stub, rng, out_dir)
 

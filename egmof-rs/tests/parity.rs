@@ -14,7 +14,7 @@
 
 use std::path::PathBuf;
 
-use egmof_rs::beam::{generate_beam, BeamConfig};
+use egmof_rs::beam::{generate_beam, BeamConfig, OnnxStepModel};
 use egmof_rs::metadata::Metadata;
 use ort::session::Session;
 use serde_json::Value;
@@ -114,4 +114,112 @@ fn beam_search_matches_pytorch_generate_beam() {
         eprintln!("{name:12}: {} beams identical to PyTorch", got.len());
     }
     assert!(total > 0);
+
+    // Verify OnnxStepModel detects KV-cached vs legacy stateless bundles and that
+    // both produce identical beams, including when live beams emit [PAD].
+    let first_run = &runs[0];
+    let first_n = first_run["num_samples"].as_u64().unwrap() as usize;
+    let first_desc: Vec<f32> = first_run["desc"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v.as_f64().unwrap() as f32)
+        .collect();
+    let first_cfg = BeamConfig {
+        beam_width: first_run["beam_width"].as_u64().unwrap() as usize,
+        temperature: first_run["temperature"].as_f64().unwrap() as f32,
+        max_len: first_run["max_len"].as_u64().unwrap() as usize,
+        length_penalty_alpha: first_run["length_penalty_alpha"].as_f64().unwrap() as f32,
+    };
+    let main_dec = decoders.get_mut("desc2mof_decoder.onnx").unwrap();
+    let kv_model = OnnxStepModel::new(
+        &mut enc,
+        main_dec,
+        &first_desc,
+        first_n,
+        first_cfg.beam_width,
+        &meta,
+    )
+    .unwrap();
+    assert!(
+        kv_model.is_kv_cached(),
+        "desc2mof_decoder.onnx should use KV-cached mode"
+    );
+    drop(kv_model);
+
+    let legacy_dir = dir.join("legacy");
+    if legacy_dir.exists() {
+        let mut legacy_enc = Session::builder(&env)
+            .unwrap()
+            .commit_from_file(legacy_dir.join("desc2mof_encoder.onnx"))
+            .unwrap();
+        let mut legacy_dec = Session::builder(&env)
+            .unwrap()
+            .commit_from_file(legacy_dir.join("desc2mof_decoder.onnx"))
+            .unwrap();
+        let legacy_model = OnnxStepModel::new(
+            &mut legacy_enc,
+            &mut legacy_dec,
+            &first_desc,
+            first_n,
+            first_cfg.beam_width,
+            &meta,
+        )
+        .unwrap();
+        assert!(
+            !legacy_model.is_kv_cached(),
+            "legacy stateless bundle should fall back to stateless mode"
+        );
+        drop(legacy_model);
+        let kv_beams =
+            generate_beam(&mut enc, main_dec, &first_desc, first_n, &first_cfg, &meta).unwrap();
+        let legacy_beams = generate_beam(
+            &mut legacy_enc,
+            &mut legacy_dec,
+            &first_desc,
+            first_n,
+            &first_cfg,
+            &meta,
+        )
+        .unwrap();
+        assert_eq!(
+            kv_beams, legacy_beams,
+            "KV-cached and legacy stateless bundles must produce identical beams"
+        );
+    }
+
+    let pad_kv_path = dir.join("desc2mof_decoder_pad_kv.onnx");
+    if pad_kv_path.exists() {
+        let mut pad_kv_dec = Session::builder(&env)
+            .unwrap()
+            .commit_from_file(&pad_kv_path)
+            .unwrap();
+        for run in runs
+            .iter()
+            .filter(|r| r["decoder"].as_str() == Some("desc2mof_decoder_pad.onnx"))
+        {
+            let name = run["name"].as_str().unwrap();
+            let n = run["num_samples"].as_u64().unwrap() as usize;
+            let cfg = BeamConfig {
+                beam_width: run["beam_width"].as_u64().unwrap() as usize,
+                temperature: run["temperature"].as_f64().unwrap() as f32,
+                max_len: run["max_len"].as_u64().unwrap() as usize,
+                length_penalty_alpha: run["length_penalty_alpha"].as_f64().unwrap() as f32,
+            };
+            let desc: Vec<f32> = run["desc"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|v| v.as_f64().unwrap() as f32)
+                .collect();
+            let got_kv = generate_beam(&mut enc, &mut pad_kv_dec, &desc, n, &cfg, &meta).unwrap();
+            let pad_legacy_dec = decoders.get_mut("desc2mof_decoder_pad.onnx").unwrap();
+            let got_legacy =
+                generate_beam(&mut enc, pad_legacy_dec, &desc, n, &cfg, &meta).unwrap();
+            assert_eq!(
+                got_kv, got_legacy,
+                "{name}: KV-cached PAD decoder must match legacy PAD decoder"
+            );
+        }
+    }
 }

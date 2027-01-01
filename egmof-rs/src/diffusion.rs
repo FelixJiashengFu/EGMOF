@@ -5,6 +5,10 @@ use rand::rngs::StdRng;
 use rand::{Rng, SeedableRng};
 use rand_distr::{Distribution, StandardNormal};
 
+/// Maximum supported diffusion schedule length. Limits scheduler buffers to ~2 MB
+/// while comfortably supporting standard diffusion schedules (e.g. 1,000 steps).
+pub const MAX_TIMESTEP: usize = 100_000;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SamplerKind {
     Ddpm,
@@ -155,8 +159,8 @@ impl BetaScheduler {
 
 fn check_timestep(timestep: usize) -> Result<()> {
     ensure!(
-        timestep > 0 && timestep < isize::MAX as usize,
-        "Diffusion timestep must be a positive representable index"
+        (1..=MAX_TIMESTEP).contains(&timestep),
+        "Diffusion timestep must be in 1..={MAX_TIMESTEP}, got {timestep}"
     );
     Ok(())
 }
@@ -467,5 +471,37 @@ mod tests {
         options.ddim_eta = 0.0;
         options.steps = 0;
         assert!(options.check().is_err());
+    }
+
+    #[test]
+    fn timestep_upper_bound_is_enforced_before_allocation() {
+        let err = BetaScheduler::new(MAX_TIMESTEP + 1, "linear", 1e-4, 0.02).unwrap_err();
+        assert!(
+            err.to_string().contains("timestep"),
+            "unexpected error: {err}"
+        );
+
+        let err = BetaScheduler::new(MAX_TIMESTEP + 1, "cosine", 0.0, 0.0).unwrap_err();
+        assert!(
+            err.to_string().contains("timestep"),
+            "unexpected error: {err}"
+        );
+
+        let err = BetaScheduler::new(1_000_000_000_000, "linear", 1e-4, 0.02).unwrap_err();
+        assert!(
+            err.to_string().contains("timestep"),
+            "unexpected error: {err}"
+        );
+
+        let oversized_betas = vec![1e-5; MAX_TIMESTEP + 1];
+        let err = BetaScheduler::from_betas(&oversized_betas).unwrap_err();
+        assert!(
+            err.to_string().contains("timestep"),
+            "unexpected error: {err}"
+        );
+
+        let at_bound = BetaScheduler::new(MAX_TIMESTEP, "linear", 1e-6, 1e-6).unwrap();
+        assert_eq!(at_bound.timestep, MAX_TIMESTEP);
+        assert_eq!(at_bound.betas.len(), MAX_TIMESTEP + 1);
     }
 }

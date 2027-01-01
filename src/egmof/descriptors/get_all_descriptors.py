@@ -6,8 +6,10 @@ import re
 import shutil
 import subprocess
 import tarfile
+import tempfile
 import urllib.request
 import warnings
+from contextlib import ExitStack
 from pathlib import Path
 
 import numpy as np
@@ -15,6 +17,7 @@ import pandas as pd
 from tqdm.auto import tqdm
 
 from egmof.descriptors.zeo_output import parse_sa_line, zeo_field
+from egmof.paths import get_zeopp_dir
 
 __desc_dir__ = Path(__file__).parent.resolve()
 
@@ -24,20 +27,19 @@ ZEO_GITHUB_URL = (
 
 
 def find_zeopp_bin() -> str | None:
-    desc_dir = __desc_dir__
-    local_bin = desc_dir / "zeopp" / "network"
-    if local_bin.exists():
+    path_bin = shutil.which("network")
+    if path_bin:
+        return path_bin
+    local_bin = get_zeopp_dir() / "network"
+    if shutil.which(local_bin):
         return str(local_bin)
-    if shutil.which("network"):
-        return "network"
     return None
 
 
 def install_zeopp(force: bool = False) -> str:
-    desc_dir = __desc_dir__
-    zeopp_dir = desc_dir / "zeopp"
+    zeopp_dir = get_zeopp_dir()
     local_bin = zeopp_dir / "network"
-    if local_bin.exists() and not force:
+    if shutil.which(local_bin) and not force:
         return str(local_bin)
 
     zeopp_dir.mkdir(parents=True, exist_ok=True)
@@ -242,10 +244,6 @@ def get_all_descriptors(
     if cif_path is not None and cif_dir is not None:
         raise ValueError("Provide only one of cif_path or cif_dir, not both")
 
-    if work_dir is None:
-        work_dir = str(Path(__file__).parent / "work")
-    os.makedirs(work_dir, exist_ok=True)
-
     # Find Zeo++ binary
     use_zeopp = not rac_only
     if not rac_only:
@@ -264,22 +262,31 @@ def get_all_descriptors(
     rac_dfs = []
     all_sa, all_pv, all_res = {}, {}, {}
 
-    for cif_path_item in tqdm(cif_files, desc="Calculating descriptors"):
-        cif_path_str = str(cif_path_item)
-        cif_stem = Path(cif_path_str).stem
-        cif_work = os.path.join(work_dir, cif_stem)
-        os.makedirs(cif_work, exist_ok=True)
+    with ExitStack() as stack:
+        if work_dir is None:
+            resolved_work_dir = stack.enter_context(
+                tempfile.TemporaryDirectory(prefix="egmof-descriptors-")
+            )
+        else:
+            resolved_work_dir = str(work_dir)
+            os.makedirs(resolved_work_dir, exist_ok=True)
 
-        rac_df = cif_to_rac(cif_path_str, cif_work)
-        if len(rac_df) > 0:
-            rac_dfs.append(rac_df)
+        for cif_path_item in tqdm(cif_files, desc="Calculating descriptors"):
+            cif_path_str = str(cif_path_item)
+            cif_stem = Path(cif_path_str).stem
+            cif_work = os.path.join(resolved_work_dir, cif_stem)
+            os.makedirs(cif_work, exist_ok=True)
 
-        if use_zeopp:
-            assert zeopp_bin is not None
-            sa, pv, res = cif_to_zeo(cif_path_str, zeopp_bin, cif_work)
-            all_sa.update(sa)
-            all_pv.update(pv)
-            all_res.update(res)
+            rac_df = cif_to_rac(cif_path_str, cif_work)
+            if len(rac_df) > 0:
+                rac_dfs.append(rac_df)
+
+            if use_zeopp:
+                assert zeopp_bin is not None
+                sa, pv, res = cif_to_zeo(cif_path_str, zeopp_bin, cif_work)
+                all_sa.update(sa)
+                all_pv.update(pv)
+                all_res.update(res)
 
     if not rac_dfs:
         warnings.warn("No CIF files produced valid descriptors")
@@ -333,8 +340,10 @@ def get_all_descriptors(
     result = _rename_rac_columns(result)
 
     if output_path:
-        result.to_csv(output_path, index=False)
-        print(f"[OK] Saved to {output_path}")
+        out_path = Path(output_path)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        result.to_csv(out_path, index=False)
+        print(f"[OK] Saved to {out_path}")
 
     return result
 
@@ -369,7 +378,7 @@ def main(argv: list[str] | None = None) -> None:
     args = parser.parse_args(argv)
 
     cif_dir_default = str(__desc_dir__ / "cif_opt")
-    output_default = str(__desc_dir__ / "examples" / "descriptors.csv")
+    output_default = str(Path.cwd() / "descriptors" / "descriptors.csv")
     cif_dir_arg = args.cif_dir
     if args.cif is None and cif_dir_arg is None:
         cif_dir_arg = cif_dir_default

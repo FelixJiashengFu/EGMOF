@@ -42,6 +42,7 @@ from .constants import (
 
 from .data import Datamodule
 from .data.dataset import CSVDataset, TextSplitDataset, JsonSplitDataset
+from .paths import resolve_checkpoint_path
 from .train import train_desc2mof, train_mof2desc, train_sk_model as _train_sk_model
 from .utils import create_scaler, load_feature_names, load_config, _load_sk_scaler
 from .generate import run_desc2mof, run_mof2desc_and_select
@@ -121,7 +122,7 @@ class EGMOF:
 
     def _load_pretrained_desc2mof(self):
         self.load_desc2mof(
-            ckpt_path=DEFAULT_DESC2MOF_CKPT,
+            ckpt_path=resolve_checkpoint_path("desc2mof/desc2mof_best.ckpt"),
             config_path=DEFAULT_DESC2MOF_CONFIG,
             mean_path=DEFAULT_DESC2MOF_MEAN,
             std_path=DEFAULT_DESC2MOF_STD,
@@ -132,7 +133,7 @@ class EGMOF:
         if self._desc2mof_scaler is None:
             self._load_pretrained_desc2mof()
         self.load_mof2desc(
-            ckpt_path=DEFAULT_MOF2DESC_CKPT,
+            ckpt_path=resolve_checkpoint_path("mof2desc/mof2desc_best.ckpt"),
             config_path=DEFAULT_MOF2DESC_CONFIG,
             scaler=self._desc2mof_scaler,
         )
@@ -575,7 +576,7 @@ class EGMOF:
             return_descriptor: If True, include predicted descriptors in DataFrame
             build_cif: If True, run make_bb + build MOF CIF for each generated MOF
             cif_dir: Directory to save CIF files (required if build_cif=True)
-            new_bb_dir: Directory for custom BB xyz files (default: builder/new_bbs)
+            new_bb_dir: Directory for newly generated BB xyz files (default: <cif_dir>/new_bbs)
 
         Returns:
             DataFrame with filename, wmse, pred_value (+ descriptors if return_descriptor=True).
@@ -599,7 +600,6 @@ class EGMOF:
         # ── CIF building ───────────────────────────────────────────────────
         from .builder.make_bbs import make_bb
         from .builder.build_MOFs import name_to_mof
-        from .builder import __builder_dir__
         import numpy as np
         import pormake as pm
 
@@ -609,7 +609,7 @@ class EGMOF:
         cif_dir.mkdir(parents=True, exist_ok=True)
 
         if new_bb_dir is None:
-            new_bb_dir = Path(__builder_dir__) / "new_bbs"
+            new_bb_dir = cif_dir / "new_bbs"
         new_bb_dir = Path(new_bb_dir)
         new_bb_dir.mkdir(parents=True, exist_ok=True)
 

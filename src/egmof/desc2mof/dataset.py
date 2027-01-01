@@ -8,7 +8,7 @@ from pathlib import Path
 from torch.utils.data import Dataset
 from . import __desc2mof_dir__
 from ..constants import DEFAULT_DESC2MOF_FEATURE_NAME
-from sklearn.preprocessing import StandardScaler
+from ..scaling import StandardFeatureScaler, scale_features
 from collections import defaultdict
 
 
@@ -56,17 +56,11 @@ class CSVDataset(Dataset):
         self.x = self.data[self.feature_names].to_numpy()  #(self.data.iloc[:, :-1].to_numpy())
         self.input_seq, self.output_seq = self.make_target_data(self.max_len) 
 
-        if scaled and scaler is None:
-            standard_scaler = StandardScaler()
-            self.x = standard_scaler.fit_transform(self.x)
-            mean = standard_scaler.mean_
-            std = np.sqrt(standard_scaler.var_)
-            self.scaler = Scaler(np.array(mean).squeeze(), np.array(std).squeeze(), 0, 1)
-            
-
-        if scaled and scaler is not None:
-            self.scaler = scaler
-            self.x = self.scaler.encode(self.x)
+        self.x, fitted_scaler = scale_features(
+            self.x, scaled=scaled, scaler=scaler, scaler_cls=Scaler
+        )
+        if scaled:
+            self.scaler = fitted_scaler
 
         self.x = torch.tensor(self.x, dtype=torch.float32)
         # dimension: (D) -> (D,1)
@@ -206,17 +200,11 @@ class MOFGenDataset(Dataset):
         self.x_origin = self.x.copy()
 
         
-        if scaled and scaler is None:
-            standard_scaler = StandardScaler()
-            self.x = standard_scaler.fit_transform(self.x)
-            mean = standard_scaler.mean_
-            std = np.sqrt(standard_scaler.var_)
-            self.scaler = Scaler(np.array(mean).squeeze(), np.array(std).squeeze(), 0, 1)
-            
-
-        if scaled and scaler is not None:
-            self.scaler = scaler
-            self.x = self.scaler.encode(self.x)
+        self.x, fitted_scaler = scale_features(
+            self.x, scaled=scaled, scaler=scaler, scaler_cls=Scaler
+        )
+        if scaled:
+            self.scaler = fitted_scaler
 
         self.x = torch.tensor(self.x, dtype=torch.float32)
         # dimension: (D) -> (D,1)
@@ -237,16 +225,19 @@ class MOFGenDataset(Dataset):
 
 
 def bb2tkn(bb, encode_dict):
-    cn = bb_cn_dict[bb]
-    cn_tkn = [f'[CN_{cn}]']
-
     if bb in encode_dict:
+        cn = bb_cn_dict[bb]
         tkn = [bb]
     elif bb in bb2selfies:
+        cn = bb_cn_dict[bb]
         selfies_str = bb2selfies[bb]
         tkn = re.findall(r'\[[^\]]+\]', selfies_str)
+    elif '[' in bb:
+        tkn = re.findall(r'\[[^\]]+\]', bb)
+        cn = bb_cn_dict[bb] if bb in bb_cn_dict else tkn.count('[Lr]')
     else:
         raise KeyError(f"No corresponding SELFIES found for the edge: {bb}")
+    cn_tkn = [f'[CN_{cn}]']
     return cn_tkn + tkn + ['[SEP]']
 
 
@@ -306,49 +297,8 @@ def make_decode_dict(topo_node_edge_dict, PAD_TOKEN, SOS_TOKEN, EOS_TOKEN, SEP_T
     return decode_dict
 
 
-class Scaler(object):
-    """
-    A utility class for feature scaling (standardization), handling numpy arrays and PyTorch tensors.
-    """
-    def __init__(self, mean, std, target_mean, target_std, eps: float = 1e-6):
-        """
-        Args:
-            mean (ndarray): Mean of the features.
-            std (ndarray): Standard deviation of the features.
-            target_mean (float): Mean of the target variable (used for decoding).
-            target_std (float): Standard deviation of the target variable (used for decoding).
-            eps (float): Small value for numerical stability (default: 1e-6).
-        """
-        self.mean = torch.tensor(mean)
-        self.std = torch.tensor(std)
-        self.target_mean = target_mean
-        self.target_std = target_std
-        self.eps = eps
-
-    def to(self, dtype=None, device=None):
-        self.mean = self.mean.to(dtype=dtype, device=device)
-        self.std = self.std.to(dtype=dtype, device=device)
-
-    def encode(self, batch):
-        if isinstance(batch, torch.Tensor):
-            return (batch - self.mean) / (self.std + self.eps)
-        else:
-            mean, std = self.mean.cpu().numpy(), self.std.cpu().numpy()
-            return (batch - mean) / (std + self.eps)
-    
-    def encode_target(self, target):
-        return (target - self.target_mean) / (self.target_std + self.eps)
-
-    def decode(self, batch):
-        if isinstance(batch, torch.Tensor):
-            return batch * self.std + self.mean
-        else:
-            mean, std = self.mean.cpu().numpy(), self.std.cpu().numpy()
-            return batch * std + mean
-    
-    def decode_target(self, target):
-        
-        return target * self.target_std + self.target_mean
+class Scaler(StandardFeatureScaler):
+    """Standard feature scaler exposed at ``egmof.desc2mof.dataset.Scaler``."""
 
 
 # --- Global Token and Dictionary Initialization ---

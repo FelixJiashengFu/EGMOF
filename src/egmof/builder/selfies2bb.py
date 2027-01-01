@@ -4,6 +4,7 @@ import math
 import shutil
 import selfies
 import argparse
+import tempfile
 import subprocess
 from pathlib import Path
 from rdkit import Chem
@@ -166,7 +167,8 @@ def run_xtb_tight(
     gfn=2,
     solvation_model=None,  # None | "gbsa" | "alpb"
     solvent=None,          # e.g., "water", "methanol"
-    cleanup = True
+    cleanup=True,
+    omp_num_threads=None,
 ):
     """
     Run xTB geometry optimization (tight convergence).
@@ -177,6 +179,8 @@ def run_xtb_tight(
         Implicit solvation model.
     solvent : str
         Solvent name (e.g., "water"). Required if solvation_model is set.
+    omp_num_threads : int | None
+        Optional OpenMP/BLAS thread count for the xTB subprocess environment.
 
     Returns
     -------
@@ -186,31 +190,81 @@ def run_xtb_tight(
     if executable is None:
         raise FileNotFoundError(f"xTB executable not found: {xtb_bin}")
 
-    cmd = [
-        str(Path(executable).resolve()), xyz_filename,
-        "--gfn", str(int(gfn)),
-        "--opt", "tight",
-        "--chrg", str(int(charge)),
-        "--uhf", str(int(uhf)),
-    ]
-
     if solvation_model is not None:
         m = solvation_model.lower()
         if m not in ("gbsa", "alpb"):
             raise ValueError("solvation_model must be one of: None, 'gbsa', 'alpb'")
         if not solvent:
             raise ValueError("When solvation_model is set, solvent must be provided (e.g., 'water').")
-        # xTB: --gbsa water  or  --alpb methanol
-        cmd += [f"--{m}", str(solvent)]
+        solvation_args = [f"--{m}", str(solvent)]
+    else:
+        solvation_args = []
 
-    xtbopt = Path(run_dir) / "xtbopt.xyz"
+    sub_env = None
+    if omp_num_threads is not None:
+        threads = str(max(1, int(omp_num_threads)))
+        sub_env = os.environ.copy()
+        sub_env["OMP_NUM_THREADS"] = threads
+        sub_env["MKL_NUM_THREADS"] = threads
+        sub_env["OPENBLAS_NUM_THREADS"] = threads
+
+    run_dir_path = Path(run_dir)
+    run_dir_path.mkdir(parents=True, exist_ok=True)
+    src_xyz = Path(xyz_filename) if os.path.isabs(xyz_filename) else run_dir_path / xyz_filename
+
+    def _build_cmd(input_name: str) -> list[str]:
+        return [
+            str(Path(executable).resolve()),
+            input_name,
+            "--gfn", str(int(gfn)),
+            "--opt", "tight",
+            "--chrg", str(int(charge)),
+            "--uhf", str(int(uhf)),
+            *solvation_args,
+        ]
+
+    if cleanup:
+        with tempfile.TemporaryDirectory(prefix="egmof-xtb-run-") as work_dir:
+            work_path = Path(work_dir)
+            work_input = work_path / src_xyz.name
+            shutil.copyfile(src_xyz, work_input)
+
+            proc = subprocess.run(
+                _build_cmd(work_input.name),
+                cwd=work_dir,
+                env=sub_env,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+            )
+
+            work_xtbopt = work_path / "xtbopt.xyz"
+            if proc.returncode != 0 or not work_xtbopt.is_file():
+                tail = "\n".join((proc.stdout or "").splitlines()[-20:])
+                raise RuntimeError(
+                    f"xTB optimization failed (returncode={proc.returncode}).\n{tail}"
+                )
+
+            xtbopt = run_dir_path / "xtbopt.xyz"
+            fd, tmp_opt = tempfile.mkstemp(prefix=".xtbopt-", suffix=".xyz", dir=str(run_dir_path))
+            os.close(fd)
+            try:
+                shutil.copyfile(work_xtbopt, tmp_opt)
+                os.replace(tmp_opt, xtbopt)
+            except Exception:
+                Path(tmp_opt).unlink(missing_ok=True)
+                raise
+            return str(xtbopt)
+
+    xtbopt = run_dir_path / "xtbopt.xyz"
     xtbopt.unlink(missing_ok=True)
     proc = subprocess.run(
-        cmd,
+        _build_cmd(str(xyz_filename)),
         cwd=run_dir,
+        env=sub_env,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
-        text=True
+        text=True,
     )
 
     out_path = os.path.join(run_dir, "xtb.out")
@@ -219,22 +273,7 @@ def run_xtb_tight(
 
     if proc.returncode != 0 or not xtbopt.is_file():
         raise RuntimeError(f"xTB optimization failed. See {out_path}")
-    
-    if cleanup:
-        files_to_remove = [
-            ".xtboptok",
-            "charges",
-            "seed.input.xyz",
-            "wbo",
-            "xtb.out",
-            "xtbopt.log",
-   
-            "xtbrestart",
-            "xtbtopo.mol",
-        ]
 
-        for name in files_to_remove:
-            (Path(run_dir) / name).unlink(missing_ok=True)
     return str(xtbopt)
 
 
@@ -341,7 +380,7 @@ def set_dummy_X_bond_length(mol, dummy_idxs, target_len=0.75, confId=0):
 
 def decode_selfies_to_xyz_opt(
     selfies_str,
-    run_dir = '',
+    run_dir='',
     out_xyz_name="tmp.xyz",
     seed=0,
     charge=0,
@@ -355,6 +394,7 @@ def decode_selfies_to_xyz_opt(
     mmff_max_iters=2000,
     mmff_variant="MMFF94", # "MMFF94" | "MMFF94s"
     xtb_cleanup=True,
+    omp_num_threads=None,
 ):
     """
     Main workflow:
@@ -386,22 +426,44 @@ def decode_selfies_to_xyz_opt(
 
     if engine == "xtb":
         seed_xyz_name = "seed.input.xyz"
-        seed_xyz_path = os.path.join(run_dir, seed_xyz_name)
-        Chem.MolToXYZFile(mol, seed_xyz_path, confId=cid)
+        if xtb_cleanup:
+            with tempfile.TemporaryDirectory(prefix="egmof-xtb-") as scratch_dir:
+                seed_xyz_path = os.path.join(scratch_dir, seed_xyz_name)
+                Chem.MolToXYZFile(mol, seed_xyz_path, confId=cid)
 
-        xtbopt = run_xtb_tight(
-            xyz_filename=seed_xyz_name,
-            run_dir=run_dir,
-            xtb_bin=xtb_bin,
-            charge=charge,
-            uhf=uhf,
-            gfn=xtb_gfn,
-            solvation_model=solvation_model,
-            solvent=solvent,
-            cleanup=xtb_cleanup,
-        )
-        load_xyz_to_conformer(mol, xtbopt, confId=cid)
-        result["xtbopt"] = xtbopt
+                xtbopt = run_xtb_tight(
+                    xyz_filename=seed_xyz_name,
+                    run_dir=scratch_dir,
+                    xtb_bin=xtb_bin,
+                    charge=charge,
+                    uhf=uhf,
+                    gfn=xtb_gfn,
+                    solvation_model=solvation_model,
+                    solvent=solvent,
+                    cleanup=xtb_cleanup,
+                    omp_num_threads=omp_num_threads,
+                )
+                load_xyz_to_conformer(mol, xtbopt, confId=cid)
+                result["xtbopt"] = xtbopt
+        else:
+            scratch_dir = tempfile.mkdtemp(prefix="egmof-xtb-", dir=run_dir)
+            seed_xyz_path = os.path.join(scratch_dir, seed_xyz_name)
+            Chem.MolToXYZFile(mol, seed_xyz_path, confId=cid)
+
+            xtbopt = run_xtb_tight(
+                xyz_filename=seed_xyz_name,
+                run_dir=scratch_dir,
+                xtb_bin=xtb_bin,
+                charge=charge,
+                uhf=uhf,
+                gfn=xtb_gfn,
+                solvation_model=solvation_model,
+                solvent=solvent,
+                cleanup=xtb_cleanup,
+                omp_num_threads=omp_num_threads,
+            )
+            load_xyz_to_conformer(mol, xtbopt, confId=cid)
+            result["xtbopt"] = xtbopt
 
     elif engine == "uff":
         converged, e = run_uff_opt(mol, confId=cid, maxIters=uff_max_iters)
@@ -427,9 +489,18 @@ def decode_selfies_to_xyz_opt(
     # Adjust X–neighbor distance to a fixed bond length (Å)
     set_dummy_X_bond_length(mol, placeholder_idxs, target_len=0.75, confId=cid)
 
-    # 결과 저장
+    # 결과 저장 (atomic write to prevent partial files on failure)
     out_xyz_path = os.path.join(run_dir, out_xyz_name)
-    mol_to_extended_xyz(mol, out_xyz_path, confId=cid)
+    out_parent = Path(out_xyz_path).parent
+    out_parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_xyz_path = tempfile.mkstemp(prefix=".tmp-", suffix=".xyz", dir=str(out_parent))
+    os.close(fd)
+    try:
+        mol_to_extended_xyz(mol, tmp_xyz_path, confId=cid)
+        os.replace(tmp_xyz_path, out_xyz_path)
+    except Exception:
+        Path(tmp_xyz_path).unlink(missing_ok=True)
+        raise
 
     result["out"] = out_xyz_path
     result["mol"] = mol

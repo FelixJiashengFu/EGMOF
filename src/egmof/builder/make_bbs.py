@@ -4,10 +4,14 @@ import shutil
 import argparse
 import re
 import tempfile
+import threading
 from pathlib import Path
 
 from egmof.builder import __builder_dir__
 from egmof.builder.selfies2bb import decode_selfies_to_xyz_opt
+
+_GEN_BB_RE = re.compile(r"Gen_([EN])(\d+)\.xyz")
+_XTB_INSTALL_LOCK = threading.Lock()
 
 
 XTB_VERSION = "6.7.1"
@@ -77,12 +81,14 @@ def get_counters(run_dir: str) -> tuple[int, int]:
     if not os.path.isdir(run_dir):
         return e_counter, n_counter
     for fname in os.listdir(run_dir):
-        m = re.fullmatch(r"Gen_E(\d+)\.xyz", fname)
+        m = _GEN_BB_RE.fullmatch(fname)
         if m:
-            e_counter = max(e_counter, int(m.group(1)))
-        m = re.fullmatch(r"Gen_N(\d+)\.xyz", fname)
-        if m:
-            n_counter = max(n_counter, int(m.group(1)))
+            num = int(m.group(2))
+            if m.group(1) == "E":
+                if num > e_counter:
+                    e_counter = num
+            elif num > n_counter:
+                n_counter = num
     return e_counter, n_counter
 
 
@@ -91,20 +97,31 @@ def make_bb(
     run_dir: str,
     engine: str = "xtb",
     xtb_bin: str | None = None,
+    out_name: str | None = None,
+    counters: dict[str, int] | None = None,
+    omp_num_threads: int | None = None,
 ) -> tuple[bool, str]:
     cn = selfies_str.count("[Lr]")
     if cn < 2:
         print(f"[SKIP] [Lr] count={cn} (expected >=2)")
         return False, ""
 
-    e_counter, n_counter = get_counters(run_dir)
-
-    if cn == 2:
-        bb_type, num = "E", e_counter + 1
+    if out_name is not None:
+        if not out_name.endswith(".xyz"):
+            out_name = f"{out_name}.xyz"
+    elif counters is not None:
+        bb_type = "E" if cn == 2 else "N"
+        num = counters.get(bb_type, 0) + 1
+        counters[bb_type] = num
+        out_name = f"Gen_{bb_type}{num}.xyz"
     else:
-        bb_type, num = "N", n_counter + 1
+        e_counter, n_counter = get_counters(run_dir)
+        if cn == 2:
+            bb_type, num = "E", e_counter + 1
+        else:
+            bb_type, num = "N", n_counter + 1
+        out_name = f"Gen_{bb_type}{num}.xyz"
 
-    out_name = f"Gen_{bb_type}{num}.xyz"
     save_path = os.path.join(run_dir, out_name)
 
     if os.path.exists(save_path):
@@ -113,18 +130,23 @@ def make_bb(
 
     if xtb_bin is None:
         if engine == "xtb":
-            xtb_bin = find_xtb_bin() or ensure_xtb_installed()
+            xtb_bin = find_xtb_bin()
+            if xtb_bin is None:
+                with _XTB_INSTALL_LOCK:
+                    xtb_bin = find_xtb_bin() or ensure_xtb_installed()
         else:
             xtb_bin = "xtb"
 
     try:
-        _ = decode_selfies_to_xyz_opt(
-            selfies_str,
-            run_dir=run_dir,
-            out_xyz_name=out_name,
-            xtb_bin=xtb_bin,
-            engine=engine,
-        )
+        decode_kwargs: dict[str, object] = {
+            "run_dir": run_dir,
+            "out_xyz_name": out_name,
+            "xtb_bin": xtb_bin,
+            "engine": engine,
+        }
+        if omp_num_threads is not None:
+            decode_kwargs["omp_num_threads"] = omp_num_threads
+        _ = decode_selfies_to_xyz_opt(selfies_str, **decode_kwargs)
         return True, out_name[:-4]
     except Exception as err:
         print(f"[FAIL] {out_name} — {err}")

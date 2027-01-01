@@ -8,6 +8,8 @@
 
 > 🌐 [简体中文](README.md) | **English**
 
+<a href="https://github.com/FelixJiashengFu/EGMOF#start-of-content" title="Open the repository and select Star at the top right"><img src=".github/star.svg" width="182" height="36" alt="Star this fork · EGMOF"></a>
+
 EGMOF is a PyTorch Lightning-based hybrid Diffusion–Transformer framework for the inverse design of Metal-Organic Frameworks (MOFs). Instead of learning a direct, data-hungry mapping from target properties to 3D crystal coordinates, EGMOF bridges property space and structural space through a universal **183-dimensional physicochemical and geometric descriptor vector**, enabling rapid task adaptation with as few as **1,000 labeled MOFs**.
 
 [**Open the interactive field guide**](https://felixjiashengfu.github.io/EGMOF/) · [Mathematical derivations](docs/guide/model-derivations_en.md) · [Crystal chemistry & adsorption](docs/guide/structure-and-adsorption_en.md) · [Complete repository tree](docs/ARCHITECTURE.md)

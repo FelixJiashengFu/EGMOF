@@ -9,6 +9,8 @@
 
 > 🌐 **简体中文** | [English](README_en.md)
 
+<a href="https://github.com/FelixJiashengFu/EGMOF#start-of-content" title="打开仓库后，点击右上角的 Star"><img src=".github/star-zh.svg" width="198" height="36" alt="给这个 Fork 点星 · EGMOF"></a>
+
 > **项目说明**：本仓库 Fork 自 [`Yeonghun1675/EGMOF`](https://github.com/Yeonghun1675/EGMOF)（包版本 `0.2.0`） · 论文：*EGMOF: Efficient Generation of Metal-Organic Frameworks Using a Hybrid Diffusion-Transformer Architecture*（*Nature Communications*, 2026）
 
 **EGMOF** 是一个基于 PyTorch Lightning 的金属有机框架（Metal-Organic Frameworks, MOFs）条件逆向生成框架。它通过 **183 维物理化学/几何描述符中间表示** 将「性质到描述符生成（`Prop2Desc` 1D 条件扩散模型）」与「描述符到 MOF 构筑序列解码（`Desc2MOF` Seq2Seq Transformer）」解耦，并引入反向验证器（`MOF2Desc`）结合随机森林特征重要性进行加权均方误差（WMSE）引导筛选，最终利用 RDKit + xTB 与 PORMAKE 组装出供几何与性质验证的候选 3D 周期性 MOF 晶体结构（`.cif`）。

@@ -2,9 +2,9 @@
 <html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>第 5 章 · MOF2Desc、WMSE 与随机森林：在多条束里挑一条 · EGMOF</title><link rel="stylesheet" href="../../../reading.css"></head>
-<body><header><nav aria-label="导航"><a href="../../../index.html">EGMOF · 网站首页</a>
+<body><a class="skip" href="#main">跳至正文</a><header><nav aria-label="导航"><a href="../../../index.html">EGMOF · 网站首页</a>
 <a href="../README.html">章节目录</a><a href="https://github.com/FelixJiashengFu/EGMOF/blob/main/docs/guide/zh/05-mof2desc-wmse-rf.md">Markdown 原文</a></nav></header>
-<main><h1 id="第-5-章--mof2descwmse-与随机森林在多条束里挑一条">第 5 章 · MOF2Desc、WMSE 与随机森林：在多条束里挑一条</h1>
+<main id="main" tabindex="-1"><h1 id="第-5-章--mof2descwmse-与随机森林在多条束里挑一条">第 5 章 · MOF2Desc、WMSE 与随机森林：在多条束里挑一条</h1>
 <blockquote>
 <p>English: <a href="../en/05-mof2desc-wmse-rf.html">../en/05-mof2desc-wmse-rf.md</a> · 目录：<a href="../README.html">../README.md</a></p>
 </blockquote>
@@ -17,43 +17,43 @@
 <hr />
 <h2 id="51-问题多个配方同一个描述符">5.1 问题：多个配方，同一个描述符</h2>
 <p>对每个目标描述符，Desc2MOF 返回 <code>k = 5</code> 条束。其中可能有好几条都符合语法，却描述不同的 MOF，因为 MOF → 描述符是多对一映射（第 2 章）。该留哪一条？</p>
-<p>EGMOF 的答案是：<em>把每条束重新编码回描述符空间，留下离目标最近的那条</em>。这需要一个反方向的模型，从 MOF token 到描述符：<strong>MOF2Desc</strong>。</p>
+<p>EGMOF 的答案是：<em>把每条束重新编码回描述符空间，留下离目标最近的那条</em>。这需要一个反方向的模型，从 <span lang="en">MOF token</span> 到描述符：<strong>MOF2Desc</strong>。</p>
 <h2 id="52-一张表讲完-mof2desc">5.2 一张表讲完 MOF2Desc</h2>
-<div class="table-scroll"><table>
+<div class="table-scroll" tabindex="0" role="region" aria-label="可横向滚动表格：5.2 一张表讲完 MOF2Desc"><table><caption>5.2 一张表讲完 MOF2Desc</caption>
 <colgroup>
 <col style="width: 33%" />
 <col style="width: 33%" />
 <col style="width: 33%" />
 </colgroup>
 <thead>
-<tr>
-<th>部件</th>
-<th>作用</th>
-<th>代码</th>
+<tr class="header">
+<th scope="col">部件</th>
+<th scope="col">作用</th>
+<th scope="col">代码</th>
 </tr>
 </thead>
 <tbody>
-<tr>
+<tr class="odd">
 <td>输入清洗</td>
 <td>去掉 <code>[PAD] [SOS] [EOS]</code>，右侧补齐，生成注意力掩码</td>
 <td><code>Desc2MOFOutputDataset</code>（Python）、<code>run_mof2desc</code>（Rust）</td>
 </tr>
-<tr>
+<tr class="even">
 <td>嵌入</td>
 <td>token 嵌入 + 可学习位置嵌入，最前面放一个可学习的 <code>[CLS]</code> 向量</td>
 <td><code>MOFEncoder</code></td>
 </tr>
-<tr>
+<tr class="odd">
 <td>编码器</td>
 <td>3 层 pre-norm Transformer（GELU，前馈 512）</td>
 <td><code>MOFEncoder.encoder</code></td>
 </tr>
-<tr>
+<tr class="even">
 <td>池化</td>
 <td>取 <code>[CLS]</code> 输出，加一个残差 MLP</td>
 <td><code>pooled + mlp(pooled)</code></td>
 </tr>
-<tr>
+<tr class="odd">
 <td>输出头</td>
 <td><code>Linear(256, 183)</code> → 预测的<em>缩放后</em>描述符</td>
 <td><code>regressor</code></td>
@@ -66,7 +66,7 @@
 </blockquote>
 <h2 id="53-加权-mse">5.3 加权 MSE</h2>
 <p>设目标描述符为 <code>x</code>，某条束重新编码得到的描述符为 <code>x̂</code>（都在 desc2mof 的缩放空间里）：</p>
-<pre><code>WMSE(x, x̂) = Σ_d w_d (x̂_d − x_d)² / Σ_d w_d</code></pre>
+<pre tabindex="0" role="region" aria-label="代码块：5.3 加权 MSE"><code>WMSE(x, x̂) = Σ_d w_d (x̂_d − x_d)² / Σ_d w_d</code></pre>
 <p>权重 <code>w_d</code> 是一个<strong>随机森林的特征重要性</strong>，这个森林用描述符预测目标性质。所以这个距离最在乎的是对<em>当前</em>性质要紧的描述符。H₂ 任务（<code>config/h2uptake/18463.yaml</code>）里，空隙率 <code>vf</code> 一项就占总权重的 <strong>0.80</strong>，体积可及比表面积 <code>sa</code> 再占 <strong>0.08</strong>；第 2 章的 27 个常数 RAC 列权重恰好为 0，<code>lc-I-0-all</code> 在这个任务的训练集里也是常数，同样为 0（共 28 个零）。所以在 H₂ 任务里，WMSE 实际上问的是“这条束的孔隙率对不对”。除以 <code>Σ w_d</code> 让不同任务之间的数值可比；默认接受阈值是 <code>wmse &lt; 0.5</code>（单位是标准差的平方）。</p>
 <p><strong>选择规则</strong>（<code>generate.py</code> 的 <code>run_mof2desc_and_select</code>，<code>egmof-rs/src/wmse.rs</code> 的 <code>select_beam</code>）：</p>
 <ol type="1">
@@ -76,24 +76,24 @@
 </ol>
 <p><code>tests/test_selection.py</code> 里的 Python 测试用一个替身 MOF2Desc 检查全部三条规则，其中包括 WMSE 恰好等于阈值的有效束（它不通过，因为比较是严格小于）。Rust 一侧，<code>selection_prefers_lowest_wmse_among_valid</code> 检查规则 1–2，连 numpy 的并列处理（取第一个下标）也一样；<code>pass_rule_needs_a_valid_beam_and_wmse_strictly_below_target</code> 检查规则 3。</p>
 <h2 id="54-随机森林pred_value-从哪来">5.4 随机森林：<code>pred_value</code> 从哪来</h2>
-<p>随机森林（Breiman, <em>Mach. Learn.</em> <strong>45</strong>, 5 (2001)）是许多决策树的平均，每棵树在一个自助（bootstrap）样本上生长，每次分裂只考虑随机抽取的一部分特征。EGMOF 用它两次：</p>
+<p>随机森林（Breiman, <em><span lang="en">Mach. Learn.</span></em> <strong>45</strong>, 5 (2001)）是许多决策树的平均，每棵树在一个自助（bootstrap）样本上生长，每次分裂只考虑随机抽取的一部分特征。EGMOF 用它两次：</p>
 <ul>
 <li><strong>权重</strong>：<code>feature_importances_</code>（不纯度平均下降量）就是上面的 <code>w_d</code>；</li>
 <li><strong>预测</strong>：选中束的重编码描述符先解码回物理单位，再用随机森林自己的 scaler 缩放，送进森林 → <code>pred_value</code>。</li>
 </ul>
-<p>要准确理解 <code>pred_value</code>：它是代理模型对<em>由生成配方预测出的描述符</em>所对应性质的估计。误差会叠加（MOF2Desc 误差 + 随机森林误差）。论文用搭出来的结构做 GCMC 模拟来验证命中（第 6 章）；<code>pred_value</code> 只是快速筛选，不是结果。另外，基于不纯度的重要性已知偏爱连续、高方差的特征（Strobl 等，<em>BMC Bioinformatics</em> <strong>8</strong>, 25 (2007)），置换重要性会更稳妥。</p>
+<p>要准确理解 <code>pred_value</code>：它是代理模型对<em>由生成配方预测出的描述符</em>所对应性质的估计。误差会叠加（MOF2Desc 误差 + 随机森林误差）。论文用搭出来的结构做 GCMC 模拟来验证命中（第 6 章）；<code>pred_value</code> 只是快速筛选，不是结果。另外，基于不纯度的重要性已知偏爱连续、高方差的特征（Strobl 等，<em><span lang="en">BMC Bioinformatics</span></em> <strong>8</strong>, 25 (2007)），置换重要性会更稳妥。</p>
 <blockquote>
-<p>📖 <strong>教材对应</strong>：Hastie、Tibshirani、Friedman《The Elements of Statistical Learning》（第 2 版, 2009）<strong>§9.2 “Tree-Based Methods”</strong> 和<strong>第 15 章 “Random Forests”</strong>（含 §15.3.2 变量重要性）；James 等《An Introduction to Statistical Learning》（第 2 版, 2021）<strong>第 8 章 “Tree-Based Methods”</strong>；中文读者可参考周志华《机器学习》（清华大学出版社, 2016）<strong>第 4 章 决策树</strong>、<strong>第 8 章 集成学习</strong>（§8.3 Bagging 与随机森林）。</p>
+<p>📖 <strong>教材对应</strong>：Hastie、Tibshirani、Friedman《The <span lang="en">Elements of Statistical</span> Learning》（第 2 版, 2009）<strong>§9.2 “<span lang="en">Tree-Based Methods</span>”</strong> 和<strong>第 15 章 “<span lang="en">Random Forests</span>”</strong>（含 §15.3.2 变量重要性）；James 等《An <span lang="en">Introduction to Statistical</span> Learning》（第 2 版, 2021）<strong>第 8 章 “<span lang="en">Tree-Based Methods</span>”</strong>；中文读者可参考周志华《机器学习》（清华大学出版社, 2016）<strong>第 4 章 决策树</strong>、<strong>第 8 章 集成学习</strong>（§8.3 Bagging 与随机森林）。</p>
 </blockquote>
 <h2 id="55-缩放要精确一个真实的对拍-bug">5.5 缩放要精确（一个真实的对拍 bug）</h2>
 <p>C 阶段的 scaler 链条很容易写错：</p>
-<pre><code>MOF2Desc 输出（desc2mof 缩放空间）
+<figure class="ascii-diagram"><pre tabindex="0" role="img" aria-label="描述符缩放流水线示意图"><code>MOF2Desc 输出（desc2mof 缩放空间）
    │  desc2mof Scaler.decode:  x · std + mean            （没有 eps！）
    ▼
 物理单位的描述符
    │  随机森林 Scaler.encode:  (x − mean_rf) / (std_rf + 1e-6)
    ▼
-随机森林输入 ──RF──▶ 缩放后的性质 ── decode_target: y · target_std + target_mean ──▶ pred_value</code></pre>
+随机森林输入 ──RF──▶ 缩放后的性质 ── decode_target: y · target_std + target_mean ──▶ pred_value</code></pre><figcaption>流程图：MOF2Desc 在 desc2mof 缩放空间的输出先经 Scaler.decode（x · std + mean，不含 eps）还原为物理单位描述符，再经随机森林 Scaler.encode（(x − mean_rf) / (std_rf + 1e-6)）进入随机森林模型预测缩放后的性质，最后经 decode_target（y · target_std + target_mean）得到 pred_value。</figcaption></figure>
 <p><code>egmof-rs/src/metadata.rs</code> 现在给每个箭头都注明了它对应的 Python 函数；最初的 Rust 移植在 encode 步骤里用的是 <code>/ std</code>（还把 <code>std ≈ 0</code> 换成 1）。</p>
 <h2 id="习题">习题</h2>
 <ol type="1">

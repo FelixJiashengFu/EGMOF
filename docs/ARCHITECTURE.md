@@ -170,6 +170,7 @@ EGMOF/
 │   ├── src/
 │   │   ├── beam.rs
 │   │   ├── diffusion.rs
+│   │   ├── engine.rs
 │   │   ├── lib.rs
 │   │   ├── main.rs
 │   │   ├── metadata.rs
@@ -180,6 +181,7 @@ EGMOF/
 │   │   │   └── grammar_golden.json
 │   │   ├── parity/
 │   │   │   └── make_fixtures.py
+│   │   ├── engine.rs
 │   │   ├── grammar.rs
 │   │   └── parity.rs
 │   ├── Cargo.lock
@@ -188,6 +190,7 @@ EGMOF/
 │   └── README_zh.md
 ├── scripts/
 │   ├── build_reading_pages.py
+│   ├── check_docs_a11y.py
 │   ├── demo_h2_experience.py
 │   ├── download_task_ckpt.py
 │   └── export_onnx.py
@@ -408,6 +411,7 @@ EGMOF/
 │       └── utils.py
 ├── tests/
 │   ├── conftest.py
+│   ├── test_checkpoint_downloader.py
 │   ├── test_config_portability.py
 │   ├── test_desc2mof_utils.py
 │   ├── test_diffusion_math.py

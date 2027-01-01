@@ -2,11 +2,11 @@
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Chapter 7 · egmof-rs: porting a model faithfully, and proving it · EGMOF</title><link rel="stylesheet" href="../../../reading.css"></head>
-<body><header><nav aria-label="Navigation"><a href="../../../index.html">EGMOF · Site home</a>
+<body><a class="skip" href="#main">Skip to main content</a><header><nav aria-label="Navigation"><a href="../../../index.html">EGMOF · Site home</a>
 <a href="../README.html">Chapter index</a><a href="https://github.com/FelixJiashengFu/EGMOF/blob/main/docs/guide/en/07-rust-engine.md">Markdown source</a></nav></header>
-<main><h1 id="chapter-7--egmof-rs-porting-a-model-faithfully-and-proving-it">Chapter 7 · egmof-rs: porting a model faithfully, and proving it</h1>
+<main id="main" tabindex="-1"><h1 id="chapter-7--egmof-rs-porting-a-model-faithfully-and-proving-it">Chapter 7 · egmof-rs: porting a model faithfully, and proving it</h1>
 <blockquote>
-<p>中文版: <a href="../zh/07-rust-engine.html">../zh/07-rust-engine.md</a> · Index: <a href="../README.html">../README.md</a> · Engine README: <a href="https://github.com/FelixJiashengFu/EGMOF/blob/main/egmof-rs/README.md">../../../egmof-rs/README.md</a></p>
+<p><span lang="zh-Hans">中文版</span>: <a href="../zh/07-rust-engine.html">../zh/07-rust-engine.md</a> · Index: <a href="../README.html">../README.md</a> · Engine README: <a href="https://github.com/FelixJiashengFu/EGMOF/blob/main/egmof-rs/README.md">../../../egmof-rs/README.md</a></p>
 </blockquote>
 <p><strong>Goals</strong></p>
 <ol type="1">
@@ -16,7 +16,7 @@
 </ol>
 <hr />
 <h2 id="71-the-map">7.1 The map</h2>
-<div class="table-scroll"><table>
+<div class="table-scroll" tabindex="0" role="region" aria-label="Scrollable table: 7.1 The map"><table><caption>7.1 The map</caption>
 <colgroup>
 <col style="width: 25%" />
 <col style="width: 25%" />
@@ -24,81 +24,81 @@
 <col style="width: 25%" />
 </colgroup>
 <thead>
-<tr>
-<th>Stage</th>
-<th>Python (<code>src/egmof/</code>)</th>
-<th>Rust (<code>egmof-rs/src/</code>)</th>
-<th>Exported as ONNX?</th>
+<tr class="header">
+<th scope="col">Stage</th>
+<th scope="col">Python (<code>src/egmof/</code>)</th>
+<th scope="col">Rust (<code>egmof-rs/src/</code>)</th>
+<th scope="col">Exported as ONNX?</th>
 </tr>
 </thead>
 <tbody>
-<tr>
+<tr class="odd">
 <td>target scaling</td>
 <td><code>prop2desc.utils.Scaler.standard_encode_target</code></td>
 <td><code>ScalerConfig::encode_target</code></td>
 <td>no (arithmetic)</td>
 </tr>
-<tr>
+<tr class="even">
 <td>UNet ε-prediction</td>
 <td><code>prop2desc.unet.Unet1D</code></td>
 <td><code>prop2desc_unet.onnx</code></td>
 <td><strong>yes</strong></td>
 </tr>
-<tr>
+<tr class="odd">
 <td>DDPM loop</td>
 <td><code>Prop2Desc.sample</code></td>
 <td><code>diffusion::sample_descriptors</code> (<code>Ddpm</code>)</td>
 <td>no</td>
 </tr>
-<tr>
+<tr class="even">
 <td>DDIM loop</td>
 <td>(none)</td>
 <td><code>diffusion::ddim_update</code></td>
 <td>no</td>
 </tr>
-<tr>
+<tr class="odd">
 <td>descriptor rescaling</td>
 <td><code>prop2desc</code> decode → <code>desc2mof</code> encode</td>
 <td><code>ScalerConfig::decode(.., true)</code> → <code>Metadata::encode_desc2mof</code></td>
 <td>no</td>
 </tr>
-<tr>
+<tr class="even">
 <td>encoder</td>
 <td><code>Decoder.pos_encoder</code> + <code>Encoder</code></td>
 <td><code>desc2mof_encoder.onnx</code></td>
 <td><strong>yes</strong></td>
 </tr>
-<tr>
+<tr class="odd">
 <td>one decoder step</td>
 <td><code>Decoder.next_logits</code> (inside <code>generate_beam</code>)</td>
 <td><code>desc2mof_decoder.onnx</code> via <code>beam::OnnxStepModel</code></td>
 <td><strong>yes</strong></td>
 </tr>
-<tr>
+<tr class="even">
 <td>beam search</td>
 <td><code>Decoder.generate_beam</code></td>
 <td><code>beam::beam_search</code></td>
 <td>no</td>
 </tr>
-<tr>
+<tr class="odd">
 <td>grammar + names</td>
 <td><code>desc2mof.utils.is_valid</code>, <code>decode_token2mof</code></td>
 <td><code>validator::check</code>, <code>decode_token2mof</code></td>
 <td>no</td>
 </tr>
-<tr>
+<tr class="even">
 <td>re-encoding</td>
 <td><code>MOF2Desc</code> / <code>MOFEncoder</code></td>
 <td><code>mof2desc_encoder.onnx</code></td>
 <td><strong>yes</strong></td>
 </tr>
-<tr>
+<tr class="odd">
 <td>WMSE + selection</td>
 <td><code>generate.run_mof2desc_and_select</code></td>
 <td><code>wmse::run_mof2desc_and_select</code>, <code>select_beam</code></td>
 <td>no</td>
 </tr>
-<tr>
+<tr class="even">
 <td>property estimate</td>
 <td>sklearn RF</td>
 <td><code>rf_model.onnx</code> (via <code>skl2onnx</code>)</td>
@@ -110,46 +110,46 @@
 <p>Two export details. The decoder wrapper re-implements multi-head attention with plain matrix products (<code>_mha_forward</code>) so the exported graph has no fused kernels whose semantics differ between runtimes. And the decoder is exported <strong>without a KV cache</strong>: each step re-runs the whole prefix, so a sequence of length <code>T</code> costs <code>O(T²)</code> work (step <code>t</code> repeats the projections, feed-forward layers and output head for all <code>t</code> positions). Self-attention adds an <code>O(T³)</code> term, but at this model size (<code>d = 256</code>, 3 layers) it is only about 12 % of the work even at <code>T = 512</code>. With cached keys/values each step handles one new position. Adding cached keys/values as extra ONNX inputs/outputs is the obvious next speed-up.</p>
 <h2 id="72-the-bugs-and-how-each-was-caught">7.2 The bugs, and how each was caught</h2>
 <p>The first port worked and was fast, but it diverged from Python in ways that a quick visual check would not reveal:</p>
-<div class="table-scroll"><table>
+<div class="table-scroll" tabindex="0" role="region" aria-label="Scrollable table: 7.2 The bugs, and how each was caught"><table><caption>7.2 The bugs, and how each was caught</caption>
 <colgroup>
 <col style="width: 33%" />
 <col style="width: 33%" />
 <col style="width: 33%" />
 </colgroup>
 <thead>
-<tr>
-<th>Bug</th>
-<th>Symptom</th>
-<th>How it was found</th>
+<tr class="header">
+<th scope="col">Bug</th>
+<th scope="col">Symptom</th>
+<th scope="col">How it was found</th>
 </tr>
 </thead>
 <tbody>
-<tr>
+<tr class="odd">
 <td><code>max_len = 64</code></td>
 <td>beams truncated mid-linker → invalid</td>
 <td>library statistics (all 248 organic blocks: median 44 SELFIES tokens, max 298; two-connected edges alone: median 36, max 92); 7 of 40 golden library MOFs exceed 64 tokens</td>
 </tr>
-<tr>
+<tr class="even">
 <td>GNMT α = 0.6 always on; length counted SOS</td>
 <td>different beam ranking from Python</td>
 <td>reading <code>run_desc2mof</code>; the parity test’s <code>gnmt_strong_k5</code> run fails if SOS is counted in the length (a constant +1)</td>
 </tr>
-<tr>
+<tr class="odd">
 <td>scaler <code>eps</code> dropped, <code>std≈0 → 1</code></td>
 <td>different Desc2MOF inputs on 27 columns</td>
 <td><code>std_all.csv</code> has 27 exact zeros (Chapter 2)</td>
 </tr>
-<tr>
+<tr class="even">
 <td>SELFIES not mapped back to names</td>
 <td>raw SELFIES as <code>filename</code></td>
 <td>the grammar golden test compares names with Python</td>
 </tr>
-<tr>
+<tr class="odd">
 <td>DDIM ran <code>steps + 1</code> network calls</td>
 <td><code>--steps 50</code> meant 51</td>
 <td>unit test asserting <code>len == steps</code></td>
 </tr>
-<tr>
+<tr class="even">
 <td>a live beam that emits <code>[PAD]</code></td>
 <td>Python masks <code>[PAD]</code> keys and reads the output at index (number of non-<code>[PAD]</code> tokens − 1), which is the last position while the row has no <code>[PAD]</code> but not the rightmost non-<code>[PAD]</code> position once a live beam goes on after one; Rust read the last position and the exported decoder masked nothing, so the beams diverged after a <code>[PAD]</code></td>
 <td>an independent review of this PR; now covered by a fixture decoder biased towards <code>[PAD]</code></td>
@@ -169,7 +169,7 @@
 <p>📖 <strong>Textbook link.</strong> Klabnik &amp; Nichols, <em>The Rust Programming Language</em>, <strong>Ch. 11 “Writing Automated Tests”</strong> (unit vs. integration tests, the <code>tests/</code> directory) and <strong>Ch. 16 “Fearless Concurrency”</strong> (why <code>rayon</code>’s <code>par_iter</code> over read-only metadata is data-race free). Golden-file (characterisation) testing: Feathers, <em>Working Effectively with Legacy Code</em> (Prentice Hall, 2004), the chapter on characterisation tests.</p>
 </blockquote>
 <h2 id="74-reproduce-everything-yourself">7.4 Reproduce everything yourself</h2>
-<pre class="bash"><code># Python side (CPU is enough)
+<pre class="bash" tabindex="0" role="region" aria-label="Code block: 7.4 Reproduce everything yourself"><code># Python side (CPU is enough)
 pip install torch --index-url https://download.pytorch.org/whl/cpu
 pip install lightning transformers &quot;pandas&lt;3&quot; scikit-learn selfies omegaconf einops pyyaml tqdm requests &quot;numpy&lt;2&quot; pytest onnx onnxscript onnxruntime
 python -m pytest -q tests                                              # 21 Python tests
@@ -180,7 +180,7 @@ cd egmof-rs
 EGMOF_PARITY_DIR=/tmp/egmof-parity cargo test --release                 # unit + grammar + beam parity
 cargo run --release -- generate --models-dir /tmp/egmof-parity --num-samples 4 --steps 5 --max-len 48</code></pre>
 <p>With the real checkpoints:</p>
-<pre class="bash"><code>pip install skl2onnx                      # otherwise the RF export is skipped and there is no pred_value
+<pre class="bash" tabindex="0" role="region" aria-label="Code block: 7.4 Reproduce everything yourself"><code>pip install skl2onnx                      # otherwise the RF export is skipped and there is no pred_value
 python scripts/download_task_ckpt.py      # H2 uptake checkpoints from Zenodo
 python scripts/export_onnx.py             # writes egmof-rs/models/
 cd egmof-rs &amp;&amp; cargo run --release -- generate --models-dir models --target 25.0</code></pre>

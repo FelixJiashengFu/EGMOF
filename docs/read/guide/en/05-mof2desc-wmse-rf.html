@@ -2,11 +2,11 @@
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Chapter 5 · MOF2Desc, WMSE and the random forest: choosing among beams · EGMOF</title><link rel="stylesheet" href="../../../reading.css"></head>
-<body><header><nav aria-label="Navigation"><a href="../../../index.html">EGMOF · Site home</a>
+<body><a class="skip" href="#main">Skip to main content</a><header><nav aria-label="Navigation"><a href="../../../index.html">EGMOF · Site home</a>
 <a href="../README.html">Chapter index</a><a href="https://github.com/FelixJiashengFu/EGMOF/blob/main/docs/guide/en/05-mof2desc-wmse-rf.md">Markdown source</a></nav></header>
-<main><h1 id="chapter-5--mof2desc-wmse-and-the-random-forest-choosing-among-beams">Chapter 5 · MOF2Desc, WMSE and the random forest: choosing among beams</h1>
+<main id="main" tabindex="-1"><h1 id="chapter-5--mof2desc-wmse-and-the-random-forest-choosing-among-beams">Chapter 5 · MOF2Desc, WMSE and the random forest: choosing among beams</h1>
 <blockquote>
-<p>中文版: <a href="../zh/05-mof2desc-wmse-rf.html">../zh/05-mof2desc-wmse-rf.md</a> · Index: <a href="../README.html">../README.md</a></p>
+<p><span lang="zh-Hans">中文版</span>: <a href="../zh/05-mof2desc-wmse-rf.html">../zh/05-mof2desc-wmse-rf.md</a> · Index: <a href="../README.html">../README.md</a></p>
 </blockquote>
 <p><strong>Goals</strong></p>
 <ol type="1">
@@ -19,41 +19,41 @@
 <p>Desc2MOF returns <code>k = 5</code> beams per requested descriptor. Several can be grammatically valid but describe different MOFs, because the map MOF → descriptor is many-to-one (Chapter 2). Which beam should we keep?</p>
 <p>EGMOF’s answer: <em>re-encode each beam back into descriptor space and keep the one that lands closest to what was asked for.</em> That needs a model going the other way, MOF tokens → descriptors: <strong>MOF2Desc</strong>.</p>
 <h2 id="52-mof2desc-in-one-table">5.2 MOF2Desc in one table</h2>
-<div class="table-scroll"><table>
+<div class="table-scroll" tabindex="0" role="region" aria-label="Scrollable table: 5.2 MOF2Desc in one table"><table><caption>5.2 MOF2Desc in one table</caption>
 <colgroup>
 <col style="width: 33%" />
 <col style="width: 33%" />
 <col style="width: 33%" />
 </colgroup>
 <thead>
-<tr>
-<th>Part</th>
-<th>What it does</th>
-<th>Code</th>
+<tr class="header">
+<th scope="col">Part</th>
+<th scope="col">What it does</th>
+<th scope="col">Code</th>
 </tr>
 </thead>
 <tbody>
-<tr>
+<tr class="odd">
 <td>input cleaning</td>
 <td>drop <code>[PAD] [SOS] [EOS]</code>, right-pad, attention mask</td>
 <td><code>Desc2MOFOutputDataset</code> (Python), <code>run_mof2desc</code> (Rust)</td>
 </tr>
-<tr>
+<tr class="even">
 <td>embedding</td>
 <td>token + learned position embeddings, a learnable <code>[CLS]</code> vector in front</td>
 <td><code>MOFEncoder</code></td>
 </tr>
-<tr>
+<tr class="odd">
 <td>encoder</td>
 <td>3 pre-norm Transformer layers (GELU, FF 512)</td>
 <td><code>MOFEncoder.encoder</code></td>
 </tr>
-<tr>
+<tr class="even">
 <td>pooling</td>
 <td>take the <code>[CLS]</code> output, add a residual MLP</td>
 <td><code>pooled + mlp(pooled)</code></td>
 </tr>
-<tr>
+<tr class="odd">
 <td>head</td>
 <td><code>Linear(256, 183)</code> → predicted <em>scaled</em> descriptor</td>
 <td><code>regressor</code></td>
@@ -66,7 +66,7 @@
 </blockquote>
 <h2 id="53-weighted-mse">5.3 Weighted MSE</h2>
 <p>For a target descriptor <code>x</code> and a beam’s re-encoded descriptor <code>x̂</code> (both in the scaled desc2mof space):</p>
-<pre><code>WMSE(x, x̂) = Σ_d w_d (x̂_d − x_d)² / Σ_d w_d</code></pre>
+<pre tabindex="0" role="region" aria-label="Code block: 5.3 Weighted MSE"><code>WMSE(x, x̂) = Σ_d w_d (x̂_d − x_d)² / Σ_d w_d</code></pre>
 <p>The weights <code>w_d</code> are the <strong>feature importances of a random forest</strong> trained to predict the target property from descriptors. So the distance cares most about the descriptors that matter for <em>this</em> property. For the H₂ task (<code>config/h2uptake/18463.yaml</code>) the void fraction <code>vf</code> alone carries <strong>0.80</strong> of the total weight and the surface area per volume <code>sa</code> another <strong>0.08</strong>; the 27 constant RAC columns (Chapter 2) get exactly 0, and so does <code>lc-I-0-all</code>, which is constant in this task’s training set (28 zeros in all). In practice WMSE for H₂ is “does the beam have the requested porosity”. Dividing by <code>Σ w_d</code> makes the number comparable across tasks; the default acceptance threshold is <code>wmse &lt; 0.5</code> (in units of squared standard deviations).</p>
 <p><strong>Selection rule</strong> (<code>run_mof2desc_and_select</code> in <code>generate.py</code>, <code>select_beam</code> in <code>egmof-rs/src/wmse.rs</code>):</p>
 <ol type="1">
@@ -87,13 +87,13 @@
 </blockquote>
 <h2 id="55-precision-about-scaling-a-real-parity-bug">5.5 Precision about scaling (a real parity bug)</h2>
 <p>The chain of scalers in Stage C is easy to get wrong:</p>
-<pre><code>MOF2Desc output (desc2mof-scaled)
+<figure class="ascii-diagram"><pre tabindex="0" role="img" aria-label="Descriptor scaling pipeline diagram"><code>MOF2Desc output (desc2mof-scaled)
    │  desc2mof Scaler.decode:  x · std + mean            (no eps!)
    ▼
 physical descriptor
    │  RF Scaler.encode:        (x − mean_rf) / (std_rf + 1e-6)
    ▼
-RF input ──RF──▶ scaled property ── decode_target: y · target_std + target_mean ──▶ pred_value</code></pre>
+RF input ──RF──▶ scaled property ── decode_target: y · target_std + target_mean ──▶ pred_value</code></pre><figcaption>Diagram of descriptor rescaling between models: MOF2Desc output in desc2mof-scaled space is decoded via x * std + mean (without eps) into physical descriptors, re-encoded for the Random Forest via (x - mean_rf) / (std_rf + 1e-6), passed through RF to obtain a scaled property, and decoded via y * target_std + target_mean to pred_value.</figcaption></figure>
 <p><code>egmof-rs/src/metadata.rs</code> now documents each arrow with the Python function it mirrors; the original Rust port used <code>/ std</code> (with <code>std ≈ 0 → 1</code>) in the encode steps.</p>
 <h2 id="exercises">Exercises</h2>
 <ol type="1">

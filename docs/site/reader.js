@@ -25,25 +25,46 @@ const firstScore = document.getElementById('score-a');
 const secondScore = document.getElementById('score-b');
 const result = document.getElementById('winner');
 
+let winnerTimer = null;
+
 // Integer numerator over 10,000 keeps the exact tie at 50% deterministic.
-function updateScores() {
+function updateScores(immediate = false) {
   const firstPercent = Number(control.value);
   const secondPercent = 100 - firstPercent;
+  const firstWeight = (firstPercent / 100).toFixed(2);
+  const secondWeight = (secondPercent / 100).toFixed(2);
   const scoreA = (firstPercent * 4 + secondPercent * 100) / 10000;
   const scoreB = (firstPercent * 100 + secondPercent * 4) / 10000;
   const best = Math.min(scoreA, scoreB);
   const chosen = scoreA <= scoreB ? 'A' : 'B';
-  weightValue.textContent = (firstPercent / 100).toFixed(2);
-  firstScore.value = scoreA.toFixed(3);
-  secondScore.value = scoreB.toFixed(3);
+  weightValue.textContent = firstWeight;
+  control.setAttribute('aria-valuetext', '第一项权重 ' + firstWeight + '，第二项权重 ' + secondWeight);
+  firstScore.textContent = scoreA.toFixed(3);
+  secondScore.textContent = scoreB.toFixed(3);
+
+  let statusText;
   if (scoreA === scoreB) {
-    result.textContent = '两者同分 0.520。按候选顺序取 A，误差超过阈值，本组淘汰。';
+    statusText = '两者同分 0.520。按候选顺序取 A，误差超过阈值，本组淘汰。';
   } else if (best >= 0.5) {
-    result.textContent = '候选 ' + chosen + ' 排名靠前，误差仍达到阈值，本组淘汰。';
+    statusText = '候选 ' + chosen + ' 排名靠前，误差仍达到阈值，本组淘汰。';
   } else {
-    result.textContent = '保留候选 ' + chosen + '，其误差 ' + best.toFixed(3) + ' 小于 0.5。';
+    statusText = '保留候选 ' + chosen + '，其误差 ' + best.toFixed(3) + ' 小于 0.5。';
+  }
+
+  if (winnerTimer !== null) {
+    window.clearTimeout(winnerTimer);
+    winnerTimer = null;
+  }
+  if (immediate) {
+    result.textContent = statusText;
+  } else {
+    winnerTimer = window.setTimeout(() => {
+      winnerTimer = null;
+      result.textContent = statusText;
+    }, 250);
   }
 }
 control.disabled = false;
-control.addEventListener('input', updateScores);
-updateScores();
+control.addEventListener('input', () => updateScores(false));
+control.addEventListener('change', () => updateScores(true));
+updateScores(true);

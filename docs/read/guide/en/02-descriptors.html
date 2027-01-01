@@ -2,11 +2,11 @@
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Chapter 2 · 183 numbers that stand in for a crystal · EGMOF</title><link rel="stylesheet" href="../../../reading.css"></head>
-<body><header><nav aria-label="Navigation"><a href="../../../index.html">EGMOF · Site home</a>
+<body><a class="skip" href="#main">Skip to main content</a><header><nav aria-label="Navigation"><a href="../../../index.html">EGMOF · Site home</a>
 <a href="../README.html">Chapter index</a><a href="https://github.com/FelixJiashengFu/EGMOF/blob/main/docs/guide/en/02-descriptors.md">Markdown source</a></nav></header>
-<main><h1 id="chapter-2--183-numbers-that-stand-in-for-a-crystal">Chapter 2 · 183 numbers that stand in for a crystal</h1>
+<main id="main" tabindex="-1"><h1 id="chapter-2--183-numbers-that-stand-in-for-a-crystal">Chapter 2 · 183 numbers that stand in for a crystal</h1>
 <blockquote>
-<p>中文版: <a href="../zh/02-descriptors.html">../zh/02-descriptors.md</a> · Index: <a href="../README.html">../README.md</a></p>
+<p><span lang="zh-Hans">中文版</span>: <a href="../zh/02-descriptors.html">../zh/02-descriptors.md</a> · Index: <a href="../README.html">../README.md</a></p>
 </blockquote>
 <p><strong>Goals</strong></p>
 <ol type="1">
@@ -18,41 +18,41 @@
 <hr />
 <h2 id="21-autocorrelation-on-a-molecular-graph">2.1 Autocorrelation on a molecular graph</h2>
 <p>Treat the crystal as a graph: atoms are vertices, bonds are edges, and <code>d_ij</code> is the number of bonds on the shortest path between atoms <code>i</code> and <code>j</code>. Give every atom a scalar property <code>p_i</code> (electronegativity, nuclear charge, …). The classic <strong>Moreau–Broto autocorrelation</strong> at depth <code>d</code> is</p>
-<pre><code>P_d = Σ_i Σ_j  p_i · p_j · δ(d_ij, d)</code></pre>
+<pre tabindex="0" role="region" aria-label="Code block: 2.1 Autocorrelation on a molecular graph"><code>P_d = Σ_i Σ_j  p_i · p_j · δ(d_ij, d)</code></pre>
 <p>i.e. “add up the property products of all atom pairs that are exactly <code>d</code> bonds apart”. Depth 0 is each atom with itself; depth 1 is bonded pairs; and so on.</p>
 <p><strong>Revised</strong> autocorrelations (Janet &amp; Kulik, <em>J. Phys. Chem. A</em> <strong>121</strong>, 8939 (2017)) make two changes that suit transition-metal chemistry:</p>
 <ul>
 <li>the outer sum runs only over a <strong>start scope</strong> <code>S</code> (e.g. the metal centres), so the descriptor focuses on the chemically important part;</li>
 <li>a <strong>difference</strong> variant measures contrast rather than product:</li>
 </ul>
-<pre><code>P_d(S, p) = Σ_{i∈S} Σ_{j}  p_i · p_j      · δ(d_ij, d)
+<pre tabindex="0" role="region" aria-label="Code block: 2.1 Autocorrelation on a molecular graph"><code>P_d(S, p) = Σ_{i∈S} Σ_{j}  p_i · p_j      · δ(d_ij, d)
 D_d(S, p) = Σ_{i∈S} Σ_{j} (p_i − p_j)    · δ(d_ij, d)</code></pre>
 <p>(For MOFs, molSimplify divides the <code>mc</code> sums by the number of metal atoms and averages the other scopes over linkers or SBUs. That is why <code>mc-I-0-all</code> is exactly 1 for every MOF, see §2.4.)</p>
 <h3 id="worked-example">Worked example</h3>
 <p>Take the fragment Zn–O–C with Pauling electronegativities χ(Zn) = 1.65, χ(O) = 3.44, χ(C) = 2.55, and start scope S = {Zn}:</p>
-<div class="table-scroll"><table>
+<div class="table-scroll" tabindex="0" role="region" aria-label="Scrollable table: Worked example"><table><caption>Worked example</caption>
 <thead>
-<tr>
-<th>depth <code>d</code></th>
-<th>pairs <code>(i∈S, j)</code></th>
-<th><code>P_d(S, χ)</code></th>
-<th><code>D_d(S, χ)</code></th>
+<tr class="header">
+<th scope="col">depth <code>d</code></th>
+<th scope="col">pairs <code>(i∈S, j)</code></th>
+<th scope="col"><code>P_d(S, χ)</code></th>
+<th scope="col"><code>D_d(S, χ)</code></th>
 </tr>
 </thead>
 <tbody>
-<tr>
+<tr class="odd">
 <td>0</td>
 <td>(Zn, Zn)</td>
 <td>1.65² = <strong>2.72</strong></td>
 <td>1.65 − 1.65 = <strong>0</strong></td>
 </tr>
-<tr>
+<tr class="even">
 <td>1</td>
 <td>(Zn, O)</td>
 <td>1.65 × 3.44 = <strong>5.68</strong></td>
 <td>1.65 − 3.44 = <strong>−1.79</strong></td>
 </tr>
-<tr>
+<tr class="odd">
 <td>2</td>
 <td>(Zn, C)</td>
 <td>1.65 × 2.55 = <strong>4.21</strong></td>
@@ -61,7 +61,7 @@ D_d(S, p) = Σ_{i∈S} Σ_{j} (p_i − p_j)    · δ(d_ij, d)</code></pre>
 </tbody>
 </table></div>
 <p>Two lessons: (i) <code>D_0</code> is identically zero for every molecule, so it carries no information; (ii) the negative <code>D_1</code> says “the metal is bound to something much more electronegative”, which is chemically the statement “Zn is coordinated by oxygen”.</p>
-<pre class="python"><code># check it yourself (pure Python)
+<pre class="python" tabindex="0" role="region" aria-label="Code block: Worked example"><code># check it yourself (pure Python)
 chi = {&quot;Zn&quot;: 1.65, &quot;O&quot;: 3.44, &quot;C&quot;: 2.55}
 path = [&quot;Zn&quot;, &quot;O&quot;, &quot;C&quot;]               # d(Zn, path[k]) = k
 P = [chi[&quot;Zn&quot;] * chi[a] for a in path]
@@ -72,7 +72,7 @@ print([round(x, 2) for x in P], [round(x, 2) for x in D])</code></pre>
 </blockquote>
 <h2 id="22-the-176-racs-in-egmof">2.2 The 176 RACs in EGMOF</h2>
 <p>The column names follow <code>{scope}-{property}-{depth}-all</code>, e.g. <code>mc-chi-1-all</code>, <code>D_lc-Z-2-all</code>, except the 20 linker columns <code>f-lig-{property}-{depth}</code> (e.g. <code>f-lig-chi-0</code>), which have no <code>-all</code> suffix:</p>
-<div class="table-scroll"><table style="width:100%;">
+<div class="table-scroll" tabindex="0" role="region" aria-label="Scrollable table: 2.2 The 176 RACs in EGMOF"><table style="width:100%;"><caption>2.2 The 176 RACs in EGMOF</caption>
 <colgroup>
 <col style="width: 16%" />
 <col style="width: 16%" />
@@ -82,17 +82,17 @@ print([round(x, 2) for x in P], [round(x, 2) for x in D])</code></pre>
 <col style="width: 16%" />
 </colgroup>
 <thead>
-<tr>
-<th>Scope prefix</th>
-<th>Meaning</th>
-<th>Product / difference</th>
-<th>Properties</th>
-<th>Depths</th>
-<th>Count</th>
+<tr class="header">
+<th scope="col">Scope prefix</th>
+<th scope="col">Meaning</th>
+<th scope="col">Product / difference</th>
+<th scope="col">Properties</th>
+<th scope="col">Depths</th>
+<th scope="col">Count</th>
 </tr>
 </thead>
 <tbody>
-<tr>
+<tr class="odd">
 <td><code>f-*-all</code></td>
 <td>whole metal SBU (full-scope RACs on each SBU graph, averaged over SBUs; molSimplify’s <code>f-sbu-*</code>)</td>
 <td>P</td>
@@ -100,7 +100,7 @@ print([round(x, 2) for x in P], [round(x, 2) for x in D])</code></pre>
 <td>0–3</td>
 <td>20</td>
 </tr>
-<tr>
+<tr class="even">
 <td><code>mc</code>, <code>D_mc</code></td>
 <td>metal centres</td>
 <td>P + D</td>
@@ -108,7 +108,7 @@ print([round(x, 2) for x in P], [round(x, 2) for x in D])</code></pre>
 <td>0–3</td>
 <td>40</td>
 </tr>
-<tr>
+<tr class="odd">
 <td><code>f-lig-*</code></td>
 <td>whole linker (averaged over linkers; molSimplify’s <code>f-link-*</code>)</td>
 <td>P</td>
@@ -116,7 +116,7 @@ print([round(x, 2) for x in P], [round(x, 2) for x in D])</code></pre>
 <td>0–3</td>
 <td>20</td>
 </tr>
-<tr>
+<tr class="even">
 <td><code>lc</code>, <code>D_lc</code></td>
 <td>linker atoms that bind the metal</td>
 <td>P + D</td>
@@ -124,7 +124,7 @@ print([round(x, 2) for x in P], [round(x, 2) for x in D])</code></pre>
 <td>0–3</td>
 <td>48</td>
 </tr>
-<tr>
+<tr class="odd">
 <td><code>func</code>, <code>D_func</code></td>
 <td>functional groups</td>
 <td>P + D</td>
@@ -137,51 +137,51 @@ print([round(x, 2) for x in P], [round(x, 2) for x in D])</code></pre>
 <p>Properties: χ electronegativity, Z nuclear charge, I identity (<code>p = 1</code>, so <code>P_d</code> just counts pairs), T topology (coordination number of the atom), S covalent radius, α polarisability. 20 + 40 + 20 + 48 + 48 = 176. They are computed by <code>molSimplify</code> inside <code>src/egmof/descriptors/get_all_descriptors.py</code>.</p>
 <h2 id="23-the-7-pore-descriptors-zeo">2.3 The 7 pore descriptors (Zeo++)</h2>
 <p>Zeo++ (Willems <em>et al.</em>, <em>Microporous Mesoporous Mater.</em> <strong>149</strong>, 134 (2012)) computes <code>sa</code> and <code>vf</code> by Monte-Carlo sampling with a spherical probe of radius 1.2 Å (<code>-sa</code> / <code>-vol 1.2 1.2 N</code>), reads <code>cv</code> and <code>density</code> from the cell, and gets <code>di</code>, <code>df</code> and <code>dif</code> from the Voronoi network of the pore space (<code>-res</code>, no probe):</p>
-<div class="table-scroll"><table>
+<div class="table-scroll" tabindex="0" role="region" aria-label="Scrollable table: 2.3 The 7 pore descriptors (Zeo++)"><table><caption>2.3 The 7 pore descriptors (Zeo++)</caption>
 <colgroup>
 <col style="width: 33%" />
 <col style="width: 33%" />
 <col style="width: 33%" />
 </colgroup>
 <thead>
-<tr>
-<th>Column</th>
-<th>Meaning</th>
-<th>Why a chemist cares</th>
+<tr class="header">
+<th scope="col">Column</th>
+<th scope="col">Meaning</th>
+<th scope="col">Why a chemist cares</th>
 </tr>
 </thead>
 <tbody>
-<tr>
+<tr class="odd">
 <td><code>sa</code></td>
 <td>accessible surface area per volume (m² cm⁻³, Zeo++ <code>ASA_m^2/cm^3</code>)</td>
 <td>more surface → more adsorption sites</td>
 </tr>
-<tr>
+<tr class="even">
 <td><code>cv</code></td>
 <td>unit-cell volume (Å³)</td>
 <td>normalises everything else</td>
 </tr>
-<tr>
+<tr class="odd">
 <td><code>density</code></td>
 <td>crystal density (g cm⁻³)</td>
 <td>converts gravimetric ↔︎ volumetric uptake</td>
 </tr>
-<tr>
+<tr class="even">
 <td><code>vf</code></td>
 <td>void fraction</td>
 <td>how much of the crystal is empty</td>
 </tr>
-<tr>
+<tr class="odd">
 <td><code>di</code></td>
 <td>largest included sphere (Å)</td>
 <td>size of the biggest cavity</td>
 </tr>
-<tr>
+<tr class="even">
 <td><code>df</code></td>
 <td>largest free sphere (Å)</td>
 <td>biggest molecule that can <em>diffuse through</em></td>
 </tr>
-<tr>
+<tr class="odd">
 <td><code>dif</code></td>
 <td>largest included sphere along the free path (Å)</td>
 <td>cavity size along that path</td>
@@ -195,7 +195,7 @@ print([round(x, 2) for x in P], [round(x, 2) for x in D])</code></pre>
 </blockquote>
 <h2 id="24-standardisation-and-the-27-constant-columns">2.4 Standardisation, and the 27 constant columns</h2>
 <p>Descriptors live on wildly different scales (<code>cv</code> ~ 10⁴ Å³, <code>vf</code> ∈ [0, 1]). Before any network sees them, each column is z-scored with the training mean and standard deviation:</p>
-<pre><code>x_scaled = (x − mean) / (std + eps),     eps = 1e-6</code></pre>
+<pre tabindex="0" role="region" aria-label="Code block: 2.4 Standardisation, and the 27 constant columns"><code>x_scaled = (x − mean) / (std + eps),     eps = 1e-6</code></pre>
 <p>Look at <code>src/egmof/desc2mof/data/std_all.csv</code> and you will find <strong>27 descriptor columns whose std is exactly 0</strong>: all the depth-0 difference RACs (<code>D_*-*-0-all</code>, which are zero by definition, see §2.1), all identity difference RACs (<code>D_*-I-*</code>, since <code>1 − 1 = 0</code>), and <code>mc-I-0-all</code> (≡ 1 because of the averaging noted in §2.1). For these columns the formula becomes <code>(x − mean) / 1e-6</code>: any deviation of 10⁻⁶ turns into a z-score of 1. Two consequences:</p>
 <ul>
 <li><code>eps</code> is not decoration. Without it these columns would be <code>0/0 = NaN</code>.</li>

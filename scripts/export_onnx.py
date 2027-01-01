@@ -19,7 +19,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import pickle
 import sys
 from os import replace
 from pathlib import Path
@@ -239,16 +238,16 @@ def build_metadata(egmof, property_name: str, property_unit: str) -> dict:
     The parity fixtures call this with tiny models to exercise checkpoint-independent export.
     """
     data_dir = Path(__file__).resolve().parent.parent / "src" / "egmof" / "desc2mof" / "data"
-    with open(data_dir / "mof_topo_cn_dict.pkl", "rb") as f:
-        topo_cn_raw = pickle.load(f)
-    with open(data_dir / "bb_cn_dict.pkl", "rb") as f:
-        bb_cn_raw = pickle.load(f)
-    with open(data_dir / "bb2selfies.pkl", "rb") as f:
-        bb2selfies_raw = pickle.load(f)
-    # selfies2bb.pkl is {v: k for k, v in bb2selfies.items()} (last key wins): two SELFIES strings
+    with open(data_dir / "mof_topo_cn_dict.json", "r", encoding="utf-8") as f:
+        topo_cn_raw = json.load(f)
+    with open(data_dir / "bb_cn_dict.json", "r", encoding="utf-8") as f:
+        bb_cn_raw = json.load(f)
+    with open(data_dir / "bb2selfies.json", "r", encoding="utf-8") as f:
+        bb2selfies_raw = json.load(f)
+    # selfies2bb.json is {v: k for k, v in bb2selfies.items()} (last key wins): two SELFIES strings
     # are each shared by two building blocks (E12/E36 -> E36, E23/E24 -> E24). Exported as is.
-    with open(data_dir / "selfies2bb.pkl", "rb") as f:
-        selfies2bb_raw = pickle.load(f)
+    with open(data_dir / "selfies2bb.json", "r", encoding="utf-8") as f:
+        selfies2bb_raw = json.load(f)
 
     vocab_size = max(MOF_ENCODE_DICT.values()) + 1
     p2d = egmof.prop2desc

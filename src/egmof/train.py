@@ -331,7 +331,7 @@ def train_sk_model(
         test_data_path: Optional path to test CSV.
         target_col: Target property column name (default: ``'target_property'``).
         scaler_type: ``'standard'`` or ``'minmax'``.
-        save_model_path: Optional output path for ``joblib.dump`` (``.pkl``).
+        save_model_path: Optional output path for ``skops.io.dump`` (``.skops``).
         save_config_path: Optional YAML path to write/update ``feature_importances`` and ``scaler_value``.
         descriptor_names_path: Optional JSON path listing descriptor columns.
         n_estimators: Number of trees in RandomForestRegressor.
@@ -344,7 +344,7 @@ def train_sk_model(
         ``metrics``, ``model_path``, and ``config_path``.
     """
     import json
-    import joblib
+    import skops.io as sio
     import yaml
     from sklearn.ensemble import RandomForestRegressor
 
@@ -413,7 +413,7 @@ def train_sk_model(
     if save_model_path is not None:
         save_model_path = Path(save_model_path)
         save_model_path.parent.mkdir(parents=True, exist_ok=True)
-        joblib.dump(model, save_model_path)
+        sio.dump(model, save_model_path)
         saved_model_path = str(save_model_path)
 
     saved_config_path: str | None = None

@@ -65,11 +65,9 @@ def _ranges() -> dict[str, int]:
 
 def build_metadata(dim: int = 2) -> dict:
     """metadata.json subset with the real vocabulary/grammar and dummy scalers."""
-    import pickle
-
     data = ROOT / "src" / "egmof" / "desc2mof" / "data"
-    with open(data / "mof_topo_cn_dict.pkl", "rb") as f:
-        topo_cn_raw = pickle.load(f)
+    with open(data / "mof_topo_cn_dict.json", "r", encoding="utf-8") as f:
+        topo_cn_raw = json.load(f)
     enc = ds.MOF_ENCODE_DICT
     vocab_size = max(enc.values()) + 1
     dummy = {"mode": "standard", "mean": [0.0] * dim, "std": [1.0] * dim, "target_mean": 0.0, "target_std": 1.0}
@@ -114,14 +112,12 @@ def _random_mof(rng: random.Random, topo_cn: dict, by_cn: dict[int, list[str]]) 
 
 
 def make_grammar(out_dir: Path, n_base: int = 40, seed: int = 0) -> None:
-    import pickle
-
     rng = random.Random(seed)
     # Cases 9-11 draw from their own stream so that cases 1-8 stay byte-identical.
     rng2 = random.Random(seed + 1)
     data = ROOT / "src" / "egmof" / "desc2mof" / "data"
-    with open(data / "mof_topo_cn_dict.pkl", "rb") as f:
-        topo_cn = {k: v for k, v in pickle.load(f).items() if k in ds.MOF_ENCODE_DICT}
+    with open(data / "mof_topo_cn_dict.json", "r", encoding="utf-8") as f:
+        topo_cn = {k: v for k, v in json.load(f).items() if k in ds.MOF_ENCODE_DICT}
     by_cn: dict[int, list[str]] = {}
     for bb, cn in ds.bb_cn_dict.items():
         if bb in ds.MOF_ENCODE_DICT or bb in ds.bb2selfies:

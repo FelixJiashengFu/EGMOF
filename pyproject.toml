@@ -21,6 +21,7 @@ dependencies = [
     "scikit-learn>=1.6.1",
     "seaborn>=0.13.2",
     "selfies>=2.2.0",
+    "skops>=0.10.0",
     "tensorboard>=2.18.0",
     "timm>=1.0.25",
     "transformers>=4.30.0",
@@ -45,7 +46,7 @@ where = ["src"]
 [tool.setuptools.package-data]
 "egmof.builder" = ["new_bbs/*.xyz"]
 "egmof.data" = ["descriptor_name.json"]
-"egmof.desc2mof" = ["data/*.txt", "data/*.csv", "data/*.pkl"]
+"egmof.desc2mof" = ["data/*.txt", "data/*.csv", "data/*.json"]
 
 [tool.setuptools.data-files]
 "share/egmof/config" = ["config/*.yaml"]

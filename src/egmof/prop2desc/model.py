@@ -1,11 +1,15 @@
 from __future__ import annotations
 
+from collections import defaultdict
 from pickle import UnpicklingError
 from typing import Any, Dict, List, Literal, Optional
+import warnings
 
 from tqdm import tqdm
 from pathlib import Path
-from omegaconf import OmegaConf
+from omegaconf import DictConfig, ListConfig, OmegaConf
+from omegaconf.base import ContainerMetadata, Metadata
+from omegaconf.nodes import AnyNode
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
@@ -15,6 +19,36 @@ from lightning.pytorch import LightningModule
 from .scheduler import BetaScheduler
 from .unet import Unet1D
 from .utils import Scaler
+
+
+def _prop2desc_safe_globals() -> list[Any]:
+    """Return the minimal allowlist of safe globals for Prop2Desc checkpoints."""
+    allowed: list[Any] = [
+        DictConfig,
+        ListConfig,
+        ContainerMetadata,
+        Metadata,
+        AnyNode,
+        defaultdict,
+        Any,
+        int,
+        list,
+        dict,
+    ]
+    try:
+        from lightning.fabric.utilities.data import AttributeDict as FabricAttributeDict
+
+        allowed.append(FabricAttributeDict)
+    except ImportError:
+        pass
+    try:
+        from pytorch_lightning.utilities.parsing import AttributeDict as PLAttributeDict
+
+        if PLAttributeDict not in allowed:
+            allowed.append(PLAttributeDict)
+    except ImportError:
+        pass
+    return allowed
 
 
 class Prop2Desc(LightningModule):
@@ -254,11 +288,33 @@ class Prop2Desc(LightningModule):
         cls,
         ckpt_path: str | Path,
         config_path: str | Path,
+        *,
+        allow_unsafe_legacy_checkpoint: bool = False,
     ) -> Prop2Desc:
+        if not allow_unsafe_legacy_checkpoint:
+            with torch.serialization.safe_globals(_prop2desc_safe_globals()):
+                return cls.load_from_checkpoint(
+                    ckpt_path,
+                    map_location="cpu",
+                    hparams_file=config_path,
+                    weights_only=True,
+                )
+
+        warnings.warn(
+            f"Loading Prop2Desc checkpoint {ckpt_path} with weights_only=False "
+            "(allow_unsafe_legacy_checkpoint=True). This can execute arbitrary code "
+            "from untrusted checkpoints.",
+            UserWarning,
+            stacklevel=2,
+        )
         try:
-            model = cls.load_from_checkpoint(ckpt_path, map_location="cpu", hparams_file=config_path)
-            
-        except UnpicklingError:   # Load old checkpoint format
+            return cls.load_from_checkpoint(
+                ckpt_path,
+                map_location="cpu",
+                hparams_file=config_path,
+                weights_only=False,
+            )
+        except (KeyError, TypeError, UnpicklingError):
             config = OmegaConf.load(config_path)
             model = cls(
                 in_channels=config.in_channels,
@@ -273,12 +329,10 @@ class Prop2Desc(LightningModule):
                 scaler_mode=config.scaler_mode,
                 scaler_value=config.scaler_value,
             )
-
             state_dict = torch.load(
                 ckpt_path,
                 map_location="cpu",
-                weights_only=False
+                weights_only=False,
             )
             model.load_state_dict(state_dict["state_dict"])
-
-        return model
+            return model

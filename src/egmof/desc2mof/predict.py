@@ -102,5 +102,7 @@ if __name__ == "__main__":
         shuffle=False,
     )
 
-    model = Desc2MOF.load_from_checkpoint(ckpt_dir, config=config, strict=False)
+    model = Desc2MOF.load_from_checkpoint(
+        ckpt_dir, config=config, strict=False, weights_only=True
+    )
     trainer.predict(model, dataloaders=test_loader)

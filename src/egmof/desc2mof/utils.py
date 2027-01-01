@@ -1,5 +1,5 @@
+import json
 import torch
-import pickle
 import selfies
 import numpy as np
 import torch.nn as nn
@@ -14,12 +14,15 @@ from . import __desc2mof_dir__
 from .dataset import MOF_ENCODE_DICT, MOF_DECODE_DICT, SOS_TOKEN, EOS_TOKEN, PAD_TOKEN, SEP_TOKEN, selfies2bb, CN_IDS
 
 
-with open(f'{__desc2mof_dir__}/data/mof_topo_cn_dict.pkl', 'rb') as g:
-    mof_topo_cn_dict =pickle.load(g)
+with open(f'{__desc2mof_dir__}/data/mof_topo_cn_dict.json', 'r', encoding='utf-8') as g:
+    mof_topo_cn_dict = {
+        key: (np.array(value[0], dtype=np.int64), int(value[1]))
+        for key, value in json.load(g).items()
+    }
 topo_cn_dict = {MOF_ENCODE_DICT[key]: value for key, value in mof_topo_cn_dict.items()}
 
-with open(f'{__desc2mof_dir__}/data/bb_cn_dict.pkl', 'rb') as g:
-    bbname_cn_dict = pickle.load(g)
+with open(f'{__desc2mof_dir__}/data/bb_cn_dict.json', 'r', encoding='utf-8') as g:
+    bbname_cn_dict = json.load(g)
 bb_cn_dict = {MOF_ENCODE_DICT[key]: value for key, value in bbname_cn_dict.items() if key in MOF_ENCODE_DICT}
 
 

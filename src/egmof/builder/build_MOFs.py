@@ -5,8 +5,8 @@ code mofified from 'https://github.com/parkjunkil/MOFFUSION/blob/main/utils/buil
 from __future__ import annotations
 
 import argparse
-from pathlib import Path
 import re
+from pathlib import Path
 
 import numpy as np
 import pormake as pm
@@ -191,7 +191,7 @@ def build_materials(
             print(f"-> Saved: {cif_path.name}")
             success_count += 1
 
-        except Exception as e:
+        except (OSError, RuntimeError, ValueError, KeyError, TypeError, AttributeError) as e:
             print(f"-> Error: {e}")
 
     print(f"\nEnd generation. Success: {success_count}/{len(mof_names)}")

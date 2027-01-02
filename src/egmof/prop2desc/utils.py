@@ -2,9 +2,10 @@
 # 1. https://github.com/hspark1212/diffusion_world/
 # 2. https://github.com/lucidrains/denoising-diffusion-pytorch
 
-from typing import Optional, Any, Dict
+from typing import Any
+
 import torch
-import torch.nn as nn
+from torch import nn
 
 
 def exists(x):
@@ -19,7 +20,7 @@ def default(val, d):
     return d() if callable(d) else d
 
 
-def to_tensor(t: Optional[Any]) -> Optional[torch.Tensor]:
+def to_tensor(t: Any | None) -> torch.Tensor | None:
     """Convert a python scalar / array-like to a float32 tensor (or pass through tensors)."""
     if t is None:
         return None
@@ -35,7 +36,7 @@ class Scaler(nn.Module):
             self,
             mode: str,
             eps: float = 1e-6,
-            **kwargs: Dict[str, Any],
+            **kwargs: Any,
         ) -> None:
         super().__init__()
         self.mode = mode

@@ -3,10 +3,9 @@
 # 2. https://github.com/lucidrains/denoising-diffusion-pytorch
 
 import math
-from typing import Optional
 
 import torch
-import torch.nn as nn
+from torch import nn
 
 
 def linear_beta_schedule(timesteps, beta_start, beta_end) -> torch.Tensor:
@@ -28,6 +27,12 @@ def cosine_beta_schedule(timesteps, s=0.008) -> torch.Tensor:
 
 class BetaScheduler(nn.Module):
     """Precompute diffusion schedule terms for training and sampling."""
+
+    betas: torch.Tensor
+    alphas: torch.Tensor
+    alphas_cumprod: torch.Tensor
+    sigmas: torch.Tensor
+
     def __init__(
         self,
         timestep: int,
@@ -84,13 +89,13 @@ class BetaScheduler(nn.Module):
         alpha_cumprod = self.alphas_cumprod[t][:, None, None]
 
         return (
-            torch.sqrt(alpha_cumprod) * x_0 + torch.sqrt((1-alpha_cumprod)) * noise
+            torch.sqrt(alpha_cumprod) * x_0 + torch.sqrt(1-alpha_cumprod) * noise
         )
  
     def uniform_sample_t(
         self,
         batch_size: int,
-        device: Optional[torch.device] = None,
+        device: torch.device | None = None,
     ) -> torch.Tensor:
         """Uniformly sample timesteps t in the range [1, timestep] (inclusive)."""
         return torch.randint(

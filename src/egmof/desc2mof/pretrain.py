@@ -1,14 +1,17 @@
+import argparse
 import os
 import sys
-import yaml
-import torch
-import argparse
-import datetime
+from glob import glob
+
+import lightning.pytorch as pl
 import numpy as np
 import pandas as pd
-from glob import glob
-from tqdm.auto import tqdm
+import torch
+import yaml
+from lightning.pytorch import Trainer
+from lightning.pytorch.callbacks import ModelCheckpoint
 from torch.utils.data import DataLoader
+
 from ..constants import (
     DEFAULT_DESC2MOF_CONFIG,
     DEFAULT_DESC2MOF_FEATURE_NAME,
@@ -17,9 +20,6 @@ from ..constants import (
 )
 from .dataset import CSVDataset, Scaler
 from .model import Desc2MOF
-from lightning.pytorch import Trainer
-from lightning.pytorch.callbacks import ModelCheckpoint
-import lightning.pytorch as pl
 
 torch.multiprocessing.set_sharing_strategy("file_system")
 
@@ -42,7 +42,7 @@ if __name__ == "__main__":
     parser.add_argument("--ckpt_dir", type=str, default="./ckpt_desc2mof")
     args = parser.parse_args()
 
-    with open(args.config, "r") as file:
+    with open(args.config) as file:
         config = yaml.safe_load(file)
 
     pl.seed_everything(config["seed"])
@@ -126,8 +126,8 @@ if __name__ == "__main__":
 
     # scaler
     feature_name_dir = config.get("feature_name_dir", DEFAULT_DESC2MOF_FEATURE_NAME)
-    with open(feature_name_dir, "r") as g:
-        feature_names = [line.strip() for line in g.readlines()]
+    with open(feature_name_dir) as g:
+        feature_names = [line.strip() for line in g]
 
     mean = pd.read_csv(config.get("mean_dir", DEFAULT_DESC2MOF_MEAN))[feature_names]
     std = pd.read_csv(config.get("std_dir", DEFAULT_DESC2MOF_STD))[feature_names]
@@ -179,12 +179,12 @@ if __name__ == "__main__":
 
     if args.is_test:
         best_ckpt_list = glob(os.path.join(ckpt_dir, "*.ckpt"))
-        best_ckpt = [
+        best_ckpt = next(
             ckpt
             for ckpt in best_ckpt_list
             if os.path.basename(ckpt).startswith("epoch")
-        ][0]
-        print(f"best_ckpt: ", best_ckpt)
+        )
+        print("best_ckpt: ", best_ckpt)
         model = Desc2MOF.load_from_checkpoint(best_ckpt, config=config, strict=False)
         trainer.test(model, test_loader)
 

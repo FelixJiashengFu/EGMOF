@@ -3,18 +3,18 @@
 # 2. https://github.com/lucidrains/denoising-diffusion-pytorch
 
 import math
-from typing import Optional
 from functools import partial
+from itertools import pairwise
 
 import torch
-import torch.nn as nn
 import torch.nn.functional as F
+from einops import einsum, rearrange
+from torch import nn
 from torch.nn import Module
-from einops import rearrange, einsum
 
 from .utils import default, exists
 
-    
+
 def Upsample(dim, dim_out = None):
     """Upsample by factor 2 (nearest) followed by a 1D convolution."""
     return nn.Sequential(
@@ -107,9 +107,8 @@ class LinearAttention(Module):
 
     def forward(self, x):
         """Linear attention along the sequence dimension."""
-        b, c, n = x.shape
         qkv = self.to_qkv(x).chunk(3, dim = 1)
-        q, k, v = map(lambda t: rearrange(t, 'b (h c) n -> b h c n', h = self.heads), qkv)
+        q, k, v = (rearrange(t, 'b (h c) n -> b h c n', h = self.heads) for t in qkv)
 
         q = q.softmax(dim = -2)
         k = k.softmax(dim = -1)
@@ -135,9 +134,8 @@ class Attention(Module):
 
     def forward(self, x):
         """Scaled dot-product attention along the sequence dimension."""
-        b, c, n = x.shape
         qkv = self.to_qkv(x).chunk(3, dim = 1)
-        q, k, v = map(lambda t: rearrange(t, 'b (h c) n -> b h c n', h = self.heads), qkv)
+        q, k, v = (rearrange(t, 'b (h c) n -> b h c n', h = self.heads) for t in qkv)
 
         q = q * self.scale
         sim = einsum(q, k, 'b h d i, b h d j -> b h i j')
@@ -198,8 +196,8 @@ class Unet1D(Module):
         init_dim = default(init_dim, dim)
         self.init_conv = nn.Conv1d(input_channels, init_dim, 7, padding = 3)
 
-        dims = [init_dim, *map(lambda m: dim * m, dim_mults)]
-        in_out = list(zip(dims[:-1], dims[1:]))
+        dims = [init_dim, *(dim * m for m in dim_mults)]
+        in_out = list(pairwise(dims))
 
         time_dim = dim * 4
 

@@ -1,16 +1,15 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, Dict, Optional, Type, Union
+from typing import Any
 
 import numpy as np
 from lightning import LightningDataModule
 from torch.utils.data import DataLoader
 
-from .dataset import CSVDataset, TextSplitDataset, JsonSplitDataset
+from .dataset import CSVDataset, JsonSplitDataset, TextSplitDataset
 
-
-DatasetCls = Type[Union[CSVDataset, TextSplitDataset, JsonSplitDataset]]
+DatasetCls = type[CSVDataset | TextSplitDataset | JsonSplitDataset]
 
 
 class Datamodule(LightningDataModule):
@@ -22,10 +21,10 @@ class Datamodule(LightningDataModule):
         batch_size: int,
         num_workers: int,
         dataset_cls: DatasetCls,
-        task: Optional[str] = None,
-        target: Optional[str] = None,
+        task: str | None = None,
+        target: str | None = None,
         pin_memory: bool = True,
-        persistent_workers: Optional[bool] = None,
+        persistent_workers: bool | None = None,
     ) -> None:
         super().__init__()
         self.save_hyperparameters(ignore=["dataset_cls"])
@@ -74,9 +73,9 @@ class Datamodule(LightningDataModule):
 
     def prepare_data(self) -> None:
         """Hook for downloading/creating data (no-op for local datasets)."""
-        return None
+        return
 
-    def setup(self, stage: Optional[str] = None) -> None:
+    def setup(self, stage: str | None = None) -> None:
         """Create datasets for the given stage ('fit'/'validate'/'test')."""
         if stage in (None, "fit") and self.train_dataset is None:
             self.set_train_dataset()
@@ -141,10 +140,14 @@ class Datamodule(LightningDataModule):
         x_batch, y_batch = next(iter(self.test_dataloader()))
         return x_batch.detach().cpu().numpy(), y_batch.detach().cpu().numpy()
 
-    def get_mean_and_std(self) -> Dict[str, Any]:
+    def get_mean_and_std(self) -> dict[str, Any]:
         """Compute mean/std from the training dataset."""
+        if self.train_dataset is None:
+            raise RuntimeError("train_dataset is not initialized; call setup() first.")
         return self.train_dataset.get_mean_and_std()
     
-    def get_min_and_max(self) -> Dict[str, Any]:
+    def get_min_and_max(self) -> dict[str, Any]:
         """Compute min/max from the training dataset."""
+        if self.train_dataset is None:
+            raise RuntimeError("train_dataset is not initialized; call setup() first.")
         return self.train_dataset.get_min_and_max()

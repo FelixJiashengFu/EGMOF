@@ -84,11 +84,13 @@ def install_zeopp(force: bool = False) -> str:
         ["make", "-C", str(src_dir), "clean"],
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
+        check=False,
     )
     result = subprocess.run(
         ["make", "-C", str(src_dir), "-j4"],
         capture_output=True,
         text=True,
+        check=False,
     )
     if result.returncode != 0:
         raise RuntimeError(f"Failed to compile Zeo++: {result.stderr}")
@@ -316,7 +318,8 @@ def get_all_descriptors(
             )
             rows.append(merged)
 
-        cols = list(final_df.columns) + [
+        cols = [
+            *final_df.columns,
             "sa",
             "cv",
             "density",

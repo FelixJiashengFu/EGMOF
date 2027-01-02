@@ -426,7 +426,5 @@ EGMOF/
 ├── README_en.md
 ├── main.py
 ├── pyproject.toml
-├── requirements_clean.txt
-├── requirements_current.txt
 └── uv.lock
 ```

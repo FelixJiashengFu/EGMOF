@@ -1,15 +1,13 @@
 from __future__ import annotations
 
-import pandas as pd
-from pathlib import Path
 import json
-import numpy as np
-from typing import Optional
 from dataclasses import dataclass
+from pathlib import Path
 
+import numpy as np
+import pandas as pd
 import torch
 from torch.utils.data import Dataset
-
 
 DESCRIPTOR_NAME_PATH = Path(__file__).with_name('descriptor_name.json')
 with DESCRIPTOR_NAME_PATH.open() as f:
@@ -20,8 +18,8 @@ with DESCRIPTOR_NAME_PATH.open() as f:
 class CSVDataset(Dataset):
     direc: str | Path
     split: str
-    task: Optional[str] = None
-    target: Optional[str] = "target"
+    task: str | None = None
+    target: str | None = "target"
         
     def __post_init__(self):
         self.direc = Path(self.direc).resolve()
@@ -102,8 +100,8 @@ class CSVDataset(Dataset):
 class TextSplitDataset(Dataset):
     direc: str | Path
     split: str
-    task: Optional[str] = None
-    target: Optional[str] = "target"
+    task: str | None = None
+    target: str | None = "target"
     total_csv: str = 'total.csv'
         
     def __post_init__(self):
@@ -196,8 +194,8 @@ class TextSplitDataset(Dataset):
 class JsonSplitDataset(Dataset):
     direc: str | Path
     split: str
-    task: Optional[str] = None
-    target: Optional[str] = None
+    task: str | None = None
+    target: str | None = None
     total_csv: str = 'total.csv'
     filename: str = 'filename'
         
